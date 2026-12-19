@@ -51,6 +51,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     // set once a contest whose game never produced a payout switches to refunds
     mapping (uint256 contestId => bool refunding) public refundMode;
 
+    // first time anyone recorded that the contest's game is complete
+    mapping (uint256 contestId => uint256 timestamp) public gameCompletedSeenAt;
+
     // unsold-share rounding remainder already swept to the treasury
     mapping (uint256 contestId => bool swept) public unsoldRemainderSwept;
 
@@ -68,9 +71,11 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     // after a reopen, numbers cannot be requested again for this long, so
     // holders get a real window to release their boxes
     uint256 public constant REOPEN_GRACE = 1 hours;
-    // if numbers are assigned but nothing has been paid within this time, the
-    // contest switches to refunds and every box gets its price back
+    // refunds open when nothing has been paid and either the oracle still has
+    // no score for the game RESULT_TIMEOUT after numbers were assigned, or the
+    // game was recorded complete at least POST_GAME_TIMEOUT ago
     uint256 public constant RESULT_TIMEOUT = 90 days;
+    uint256 public constant POST_GAME_TIMEOUT = 30 days;
 
     // same limits ContestsManager applies when a title or description is edited
     uint256 public constant MAX_TITLE_LENGTH = 100;
@@ -134,6 +139,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     event ContestReopened(uint256 indexed contestId);
     event RandomnessFunded(address indexed from, uint256 amount);
     event RefundModeStarted(uint256 indexed contestId);
+    event GameCompletedRecorded(uint256 indexed contestId, uint256 timestamp);
     event UnsoldShareClaimed(uint256 indexed contestId, uint256 indexed tokenId, address indexed owner, uint256 amount);
     event GameScoresRequested(uint256 indexed gameId, bytes32 requestId); // someone requested game scores from the real world
     event GameScoresUpdated(uint256 indexed gameId, bytes32 requestId); // game scores were updated
@@ -173,6 +179,8 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     error UnknownGame();
     error TitleTooLong();
     error DescriptionTooLong();
+    error InsufficientGas();
+    error GameNotCompleted();
 
     // modifier for only random numbers contract
     modifier onlyRandomNumbers() {
@@ -368,10 +376,15 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
             && !_inReopenGrace(contestId)
             && _claimedBoxCount(contestId) == NUM_BOXES_IN_CONTEST) {
             gridFilled[contestId] = true;
+            uint256 gasBefore = gasleft();
             try this.autoRequestNumbers(contestId, spare) returns (uint256 spent) {
                 spare -= spent;
             } catch {
-                // keep the purchase; anyone can request manually while the grid is full
+                // an inner call that ran out of gas leaves only the 1/64 reserve:
+                // make the whole claim fail so the caller retries with enough gas
+                if (gasleft() < gasBefore / 64 + 10_000) revert InsufficientGas();
+                // a real VRF failure keeps the purchase; anyone can request
+                // manually while the grid is full
             }
         }
 
@@ -473,8 +486,8 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
-        Refund a contest whose game never produced a payout. Available once
-        RESULT_TIMEOUT has passed since the numbers were assigned and only if no
+        Refund a contest whose game never produced a payout. Available after
+        30 days from recorded completion or 90 days without scores, only if no
         payout of any kind has been made. The first call switches the contest to
         refund mode, which blocks payouts for good, so the payout split can never
         change after money has moved. Anyone can call this; each listed box's
@@ -486,10 +499,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
         IContestTypes.Contest storage contest = contests[contestId];
         if (!refundMode[contestId]) {
-            uint256 assignedAt = randomValuesAssignedAt[contestId];
-            if (!contest.randomValuesSet || assignedAt == 0
-                || block.timestamp < assignedAt + RESULT_TIMEOUT
-                || contest.payoutsPaid.totalPayoutsMade != 0) revert RefundNotAvailable();
+            if (!_refundAvailable(contestId, contest)) revert RefundNotAvailable();
             refundMode[contestId] = true;
             emit RefundModeStarted(contestId);
         }
@@ -509,6 +519,36 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
             }
             unchecked{ ++i; }
         }
+    }
+
+    /**
+        Record that the contest's game is complete, which starts the clock for
+        refunds if no payout follows. Anyone can call this; later calls keep the
+        first time.
+     */
+    function markGameCompleted(uint256 contestId) external {
+        IContestTypes.Contest storage contest = contests[contestId];
+        if (!contest.randomValuesSet || !gameScoreOracle.isGameCompleted(contest.gameId)) revert GameNotCompleted();
+        if (gameCompletedSeenAt[contestId] == 0) {
+            gameCompletedSeenAt[contestId] = block.timestamp;
+            emit GameCompletedRecorded(contestId, block.timestamp);
+        }
+    }
+
+    /**
+        Refunds are possible only if nothing has been paid and either the oracle
+        has no score at all RESULT_TIMEOUT after the numbers were assigned, or
+        the game was recorded complete at least POST_GAME_TIMEOUT ago. A
+        finished game with a known result stays payable for POST_GAME_TIMEOUT.
+     */
+    function _refundAvailable(uint256 contestId, IContestTypes.Contest storage contest) internal view returns (bool) {
+        uint256 assignedAt = randomValuesAssignedAt[contestId];
+        if (!contest.randomValuesSet || assignedAt == 0 || contest.payoutsPaid.totalPayoutsMade != 0) return false;
+        uint256 completedAt = gameCompletedSeenAt[contestId];
+        if (completedAt != 0) return block.timestamp >= completedAt + POST_GAME_TIMEOUT;
+        if (block.timestamp < assignedAt + RESULT_TIMEOUT) return false;
+        (,,,,,,,, uint8 qComplete,) = gameScoreOracle.getGameScores(contest.gameId);
+        return qComplete == 0 && !gameScoreOracle.isGameCompleted(contest.gameId);
     }
 
     /**
@@ -544,11 +584,15 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
 
     /**
         Send the rounding remainder of the unsold-box share to the treasury once
-        the game is complete and the treasury fee has been paid. Anyone can call.
+        the final payout and the treasury fee have been paid, so the pool can no
+        longer grow. Anyone can call.
      */
     function sweepUnsoldRemainder(uint256 contestId) external nonReentrant {
         uint256 sold = soldBoxesAtLock[contestId];
-        if (!treasuryFeePaid[contestId] || unsoldRemainderSwept[contestId] || sold == 0) revert NothingOwed();
+        IContestTypes.Contest storage grid = contests[contestId];
+        uint256 net = grid.totalRewards - grid.totalRewards * TREASURY_FEE / PERCENT_DENOMINATOR;
+        if (grid.payoutsPaid.totalAmountPaid != net || !treasuryFeePaid[contestId] || !quarterPaid[contestId][4]
+            || unsoldRemainderSwept[contestId] || sold == 0) revert NothingOwed();
         uint256 pool = unsoldWinnings[contestId];
         uint256 remainder = pool - (pool / sold) * sold;
         if (remainder == 0) revert NothingOwed();

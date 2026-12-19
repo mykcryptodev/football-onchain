@@ -87,6 +87,8 @@ contract QuartersOnlyPayoutStrategy is IPayoutStrategy {
      */
     function _isValidState(uint8 qComplete, bool gameCompleted) internal pure returns (bool) {
         if (qComplete == 0) return false;
+        // a completed game must report the final state
+        if (gameCompleted && qComplete != 100) return false;
         if (qComplete <= 4) return true;
         return qComplete == 100 && gameCompleted;
     }

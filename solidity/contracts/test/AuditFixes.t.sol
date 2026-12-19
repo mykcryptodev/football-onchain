@@ -307,6 +307,43 @@ contract AuditFixesTest is Test {
 
     // ---------- H-2 ----------
 
+    function testGameAnchoredRefundWindow() public {
+        uint256 id = _create(address(0), COST, address(quarters));
+        _claim(alice, id, 0, 1);
+        _lockAndAssign(id);
+        vm.warp(block.timestamp + 95 days);
+        _mockScores(1, 1, 1, false);
+        vm.expectRevert(Contests.GameNotCompleted.selector);
+        contests.markGameCompleted(id);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        _mockScores(1, 1, 100, true);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        vm.prank(carol);
+        contests.markGameCompleted(id);
+        vm.warp(block.timestamp + 30 days - 1);
+        contests.markGameCompleted(id);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        vm.warp(block.timestamp + 1);
+        uint256 before = alice.balance;
+        vm.prank(bob);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        assertEq(alice.balance - before, COST);
+    }
+
+    function testIncompleteFinalCannotTriggerSweep() public {
+        uint256 id = _create(address(0), COST, address(quarters));
+        _claim(alice, id, 0, 3);
+        _lockAndAssign(id);
+        _mockScores(1, 1, 3, true);
+        vm.expectRevert(Contests.RewardsNotClaimable.selector);
+        contests.processPayouts(id);
+        vm.expectRevert(Contests.NothingOwed.selector);
+        contests.sweepUnsoldRemainder(id);
+    }
+
     function testQuartersRejectsOutOfRangeQComplete() public {
         uint256 id = _create(address(0), COST, address(quarters));
         _claim(alice, id, 0, 1);
