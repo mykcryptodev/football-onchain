@@ -535,10 +535,19 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         uint256 kickoff = gameKickoff[contest.gameId];
         if (!contest.randomValuesSet || contest.payoutsPaid.totalPayoutsMade != 0
             || kickoff == 0 || block.timestamp < kickoff + RESULT_TIMEOUT) return false;
-        // A pregame poll writes an ID without scores. A real 0-0 final still sets completed.
+        // A pregame poll writes no scores: quarter 0 (CRE) or 255 (Functions encodes
+        // period 0 - 1). A real 0-0 final still sets completed.
         (, uint8 quarter,, bool completed, uint256 scores, uint256 digits, uint8 changes)
             = gameScoreOracle.gameScores(contest.gameId);
-        return quarter == 0 && !completed && scores == 0 && digits == 0 && changes == 0;
+        return (quarter == 0 || quarter == type(uint8).max)
+            && !completed && scores == 0 && digits == 0 && changes == 0;
+    }
+
+    /// A completed game blocks cancellation only if its strategy accepts the final.
+    /// A final it can never pay (e.g. 0-0 for score changes) would otherwise lock the pot.
+    function _finalIsPayable(IContestTypes.Contest storage grid) internal view returns (bool ok) {
+        if (!gameScoreOracle.isGameCompleted(grid.gameId)) return false;
+        (ok,) = IPayoutStrategy(grid.payoutStrategy).validateGameState(grid.gameId, gameScoreOracle);
     }
 
     /// The oracle has no cancellation flag. The owner attests to an abandoned game
@@ -549,7 +558,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         if (kickoff == 0 || block.timestamp < kickoff + RESULT_TIMEOUT
             || !grid.randomValuesSet || soldBoxesAtLock[contestId] == 0
             || cancelled[contestId] || refundMode[contestId] || treasuryFeePaid[contestId]
-            || quarterPaid[contestId][4] || gameScoreOracle.isGameCompleted(grid.gameId)) {
+            || quarterPaid[contestId][4] || _finalIsPayable(grid)) {
             revert RefundNotAvailable();
         }
         cancelled[contestId] = true;

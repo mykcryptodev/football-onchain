@@ -370,6 +370,56 @@ contract AuditFixesTest is Test {
         contests.cancelContest(id);
     }
 
+    function testFunctionsPregameRowDoesNotBlockRefund() public {
+        // The Functions oracle stores period 0 - 1 as qComplete 255 before kickoff.
+        (uint256 id, uint256 deadline) = _scheduledGrid();
+        vm.warp(deadline);
+        vm.mockCall(address(oracle), abi.encodeWithSignature("gameScores(uint256)", GAME),
+            abi.encode(GAME, 255, false, false, 0, 0, 0));
+        uint256 a = alice.balance;
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        assertEq(alice.balance - a, COST);
+        assertTrue(contests.refundMode(id));
+    }
+
+    function testQuarterReportStillBlocksRefund() public {
+        (uint256 id, uint256 deadline) = _scheduledGrid();
+        vm.warp(deadline);
+        vm.mockCall(address(oracle), abi.encodeWithSignature("gameScores(uint256)", GAME),
+            abi.encode(GAME, 2, false, false, 0, 0, 0));
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+    }
+
+    function testScoreChangesZeroZeroFinalCanBeCancelled() public {
+        uint256 id = _create(address(0), COST, address(scoreChanges));
+        _claim(alice, id, 0, 1);
+        _claim(bob, id, 1, 1);
+        _lockAndAssign(id);
+        uint256[] memory ids = new uint256[](1);
+        uint64[] memory times = new uint64[](1);
+        ids[0] = GAME; times[0] = uint64(block.timestamp + 1 days);
+        contests.setGameKickoffs(ids, times);
+        // 0-0 final: completed, but no score-change list will ever be stored
+        _mockScores(0, 0, 100, true);
+        vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.areScoreChangesAvailable.selector), abi.encode(false));
+        vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.getTotalScoreChanges.selector), abi.encode(uint8(0)));
+        vm.mockCall(address(oracle), abi.encodeWithSignature("gameScores(uint256)", GAME),
+            abi.encode(GAME, 100, false, true, 0, 0, 0));
+        vm.expectRevert(Contests.RewardsNotClaimable.selector);
+        contests.processPayouts(id);
+        vm.warp(times[0] + 30 days);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        uint256 a = alice.balance;
+        uint256 b = bob.balance;
+        contests.cancelContest(id);
+        contests.distributeUnsoldShare(_ids(id, 0, 2));
+        assertEq(alice.balance - a, COST);
+        assertEq(bob.balance - b, COST);
+        assertEq(address(contests).balance, 0);
+    }
+
     function testCancelledAfterQ1KeepsWinningsAndSplitsOnlyBalance() public {
         (uint256 id, uint256 deadline) = _scheduledGrid();
         _mockScores(0, 0, 1, false);
