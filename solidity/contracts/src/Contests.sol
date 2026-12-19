@@ -201,6 +201,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         // fetch the contest
         IContestTypes.Contest storage contest = contests[_contestId];
         if (contest.randomValuesSet) revert RandomValuesAlreadyFetched();
+        if (!contest.boxesCanBeClaimed) revert BoxesCannotBeClaimed();
         if (contest.creator == address(0)) revert CallerNotContestCreator();
         uint256 sold = _claimedBoxCount(_contestId);
         if (msg.sender != contest.creator && !gridFilled[_contestId] && sold < NUM_BOXES_IN_CONTEST) {
@@ -242,6 +243,14 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         if (gameId == 0) revert GameIdNotSet();
         if (boxCost == 0 || boxCost > MAX_BOX_COST) revert BoxCostNotSet();
         if (!approvedStrategies[payoutStrategy]) revert InvalidPayoutStrategy();
+
+        // Legacy contests may mint during the multi-transaction upgrade.
+        // Boxes has sequential minting and no burn path; skip their whole grids.
+        uint256 supply = boxes.totalSupply();
+        if (supply > nextTokenId) {
+            contestIdCounter = (supply + NUM_BOXES_IN_CONTEST - 1) / NUM_BOXES_IN_CONTEST;
+            nextTokenId = contestIdCounter * NUM_BOXES_IN_CONTEST;
+        }
 
         // Note: Title and description validation is handled in ContestsManager.updateContestInfo()
         // create the contest struct directly in storage
@@ -327,18 +336,29 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         if (!gridFilled[contestId] && contest.boxesClaimed >= NUM_BOXES_IN_CONTEST
             && _claimedBoxCount(contestId) == NUM_BOXES_IN_CONTEST) {
             gridFilled[contestId] = true;
-            uint256 fee = randomNumbers.getCurrentRequestPrice();
-            if (spare >= fee) {
-                spare -= fee;
-                _requestNumbers(contestId, contest, NUM_BOXES_IN_CONTEST, fee);
-            } else if (randomnessFund >= fee) {
-                randomnessFund -= fee;
-                _requestNumbers(contestId, contest, NUM_BOXES_IN_CONTEST, fee);
+            try this.autoRequestNumbers(contestId, spare) returns (uint256 spent) {
+                spare -= spent;
+            } catch {
+                // Keep the purchase and fill latch; retry manually when VRF recovers.
             }
             // otherwise the grid stays latched as filled and anyone can request
         }
 
         if (spare != 0) _sendEth(msg.sender, spare);
+    }
+
+    /** Isolate automatic VRF failure from the filling purchase. */
+    function autoRequestNumbers(uint256 contestId, uint256 spare) external returns (uint256 spent) {
+        require(msg.sender == address(this), "only self");
+        uint256 fee = randomNumbers.getCurrentRequestPrice();
+        if (spare >= fee) {
+            spent = fee;
+        } else if (randomnessFund >= fee) {
+            randomnessFund -= fee;
+        } else {
+            return 0;
+        }
+        _requestNumbers(contestId, contests[contestId], NUM_BOXES_IN_CONTEST, fee);
     }
 
     /**
@@ -403,33 +423,11 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
-        Take back the box price when numbers were assigned but the game never
-        reported a result: nothing has been paid, the game is not complete and
-        RESULT_TIMEOUT has passed since the numbers were assigned. The boxes go
-        back to this contract.
+        Post-assignment refunds are deliberately disabled. Keeping the selector
+        makes old clients fail explicitly rather than altering payout economics.
      */
-    function refundUnreportedContest(uint256[] calldata tokenIds) external nonReentrant {
-        if (tokenIds.length == 0) revert NoBoxesProvided();
-        uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
-        IContestTypes.Contest storage contest = contests[contestId];
-        uint256 assignedAt = randomValuesAssignedAt[contestId];
-        if (assignedAt == 0 || block.timestamp < assignedAt + RESULT_TIMEOUT
-            || contest.payoutsPaid.totalPayoutsMade != 0
-            || gameScoreOracle.isGameCompleted(contest.gameId)) revert RefundNotAvailable();
-
-        uint256 boxCost = contest.boxCost.amount;
-        for (uint256 i = 0; i < tokenIds.length;) {
-            uint256 tokenId = tokenIds[i];
-            if (getTokenIdContestNumber(tokenId) != contestId) revert BoxNotInContest();
-            if (boxes.ownerOf(tokenId) != msg.sender) revert NotBoxOwner();
-            boxes.update(address(this), tokenId, msg.sender);
-            emit BoxReleased(contestId, tokenId, msg.sender, boxCost);
-            unchecked{ ++i; }
-        }
-        uint256 refund = boxCost * tokenIds.length;
-        contest.boxesClaimed -= tokenIds.length;
-        contest.totalRewards -= refund;
-        _sendOrRevert(msg.sender, refund, contest.boxCost.currency);
+    function refundUnreportedContest(uint256[] calldata) external pure {
+        revert RefundNotAvailable();
     }
 
     /**
@@ -639,10 +637,17 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         if (amount == 0) return;
         bool sent;
         if (currency == address(0)) {
-            (sent,) = payable(to).call{ value: amount }("");
+            assembly ("memory-safe") {
+                sent := call(50000, to, amount, 0, 0, 0, 0)
+            }
         } else {
-            (bool ok, bytes memory data) = currency.call(abi.encodeCall(IERC20.transfer, (to, amount)));
-            sent = ok && (data.length == 0 ? currency.code.length > 0 : abi.decode(data, (bool)));
+            bytes memory data = abi.encodeCall(IERC20.transfer, (to, amount));
+            assembly ("memory-safe") {
+                let ok := call(100000, currency, 0, add(data, 32), mload(data), 0, 32)
+                switch returndatasize()
+                case 0 { sent := and(ok, gt(extcodesize(currency), 0)) }
+                default { sent := and(ok, and(gt(returndatasize(), 31), eq(mload(0), 1))) }
+            }
         }
         if (!sent) {
             owed[to][currency] += amount;
@@ -853,12 +858,10 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     /**
      * @dev Accepts Boxes NFTs (the Boxes contract mints with _safeMint to this contract).
      */
-    function onERC721Received(
-        address,
-        address,
-        uint256,
-        bytes calldata
-    ) external pure override returns (bytes4) {
+    function onERC721Received(address, address from, uint256, bytes calldata)
+        external view override returns (bytes4)
+    {
+        if (msg.sender != address(boxes) || from != address(0)) revert UnsupportedToken();
         return this.onERC721Received.selector;
     }
 

@@ -531,6 +531,28 @@ contract ContestsRefundTest is Test {
         assertEq(before - bob.balance, BOX_COST + VRF_FEE, "paid box + VRF fee, rest returned");
     }
 
+    function testFillingPurchaseSurvivesVrfQuoteFailure() public {
+        uint256 id = _createEthContest();
+        _claimEth(alice, _ids(id, 0, 99));
+        vm.mockCallRevert(address(randomNumbers), abi.encodeWithSelector(RandomNumbers.getCurrentRequestPrice.selector), "down");
+        _claimEth(bob, _ids(id, 99, 1));
+        assertEq(boxes.ownerOf(id * 100 + 99), bob);
+        assertTrue(contests.gridFilled(id));
+        assertEq(contests.randomValuesRequestedAt(id), 0);
+    }
+
+    function testFillingPurchaseSurvivesVrfRequestFailure() public {
+        contests.fundRandomness{value: 0.01 ether}();
+        uint256 id = _createEthContest();
+        _claimEth(alice, _ids(id, 0, 99));
+        vm.mockCallRevert(address(randomNumbers), abi.encodeWithSelector(RandomNumbers.requestRandomNumbers.selector), "down");
+        _claimEth(bob, _ids(id, 99, 1));
+        assertEq(boxes.ownerOf(id * 100 + 99), bob);
+        assertTrue(contests.getContestData(id).boxesCanBeClaimed);
+        assertEq(contests.randomnessFund(), 0.01 ether);
+        assertEq(contests.randomValuesRequestedAt(id), 0);
+    }
+
     function testFillingClaimUsesRandomnessFund() public {
         contests.fundRandomness{value: 0.01 ether}();
         uint256 contestId = _createEthContest();
@@ -585,7 +607,12 @@ contract ContestsRefundTest is Test {
         _fillEth(contestId);
         vm.prank(carol);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
-        // VRF never answers; anyone can ask again (grid was full) without waiting
+        // Pending requests cannot reset the recovery timer.
+        vm.prank(bob);
+        vm.expectRevert(Contests.BoxesCannotBeClaimed.selector);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        vm.warp(block.timestamp + 1 hours);
+        contests.reopenContest(contestId);
         vm.prank(bob);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
         _assignNumbers(contestId);
@@ -610,7 +637,7 @@ contract ContestsRefundTest is Test {
         assertTrue(contests.isRandomValuesSet(contestId));
     }
 
-    function testRefundWhenGameNeverReports() public {
+    function testNoRefundAfterAssignmentEvenIfGameNeverReports() public {
         uint256 contestId = _createEthContest();
         _claimEth(alice, _ids(contestId, 0, 3));
         vm.prank(creator);
@@ -623,9 +650,10 @@ contract ContestsRefundTest is Test {
         vm.warp(block.timestamp + 30 days);
         uint256 before = alice.balance;
         vm.prank(alice);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
         contests.refundUnreportedContest(_ids(contestId, 0, 3));
-        assertEq(alice.balance - before, 3 * BOX_COST);
-        assertEq(contests.getContestData(contestId).totalRewards, 0);
+        assertEq(alice.balance, before);
+        assertEq(contests.getContestData(contestId).totalRewards, 3 * BOX_COST);
     }
 
     function testNoUnreportedRefundOnceGameCompletes() public {

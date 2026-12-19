@@ -75,7 +75,8 @@ contract UpgradeContests is Script {
         require(boxes.contests() == d.contests, "Boxes not repointed");
         require(manager.contestStorage() == d.contests, "ContestsManager not repointed");
         require(address(d.randomNumbers.contests()) == address(d.contests), "RandomNumbers not wired");
-        require(d.contests.nextTokenId() == boxes.totalSupply(), "token ids would collide");
+        // createContest advances past legacy grids minted during this broadcast.
+        require(boxes.totalSupply() % 100 == 0, "incomplete legacy grid");
 
         console.log("New Contests:      ", address(d.contests));
         console.log("New RandomNumbers: ", address(d.randomNumbers));

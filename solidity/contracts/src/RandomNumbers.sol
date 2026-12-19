@@ -33,6 +33,8 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
     // Mapping to track VRF requests (contest id + 1, so 0 means unknown request)
     mapping(uint256 requestId => uint256 contestIdPlusOne) private vrfRequests;
 
+    mapping(uint256 contestId => uint256 requestId) public latestRequest;
+
     // off-chain price quotes are padded by this percentage; any excess is refunded
     uint256 public constant QUOTE_BUFFER_PERCENT = 50;
 
@@ -77,6 +79,7 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
         );
 
         vrfRequests[requestId] = contestId + 1;
+        latestRequest[contestId] = requestId;
         emit RandomNumberRequested(contestId, requestId, requestPrice);
 
         // Refund excess payment last
@@ -94,6 +97,8 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
         if (contestIdPlusOne == 0) return;
         delete vrfRequests[requestId];
         uint256 contestId = contestIdPlusOne - 1;
+        if (latestRequest[contestId] != requestId) return;
+        delete latestRequest[contestId];
 
         // Generate shuffled scores using the random words
         uint8[] memory rows = _shuffleScores(randomWords[0]);

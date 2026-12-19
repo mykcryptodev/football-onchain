@@ -35,6 +35,17 @@ contract Rejecter {
     receive() external payable { revert("no"); }
 }
 
+contract ReturnBomb {
+    receive() external payable {
+        uint256 n = 512 * gasleft();
+        uint256 x = n;
+        uint256 y = (x + 1) / 2;
+        while (y < x) { x = y; y = (x + n / x) / 2; }
+        uint256 size = x * 9 / 10 * 32;
+        assembly { revert(0, size) }
+    }
+}
+
 /// Takes a 1% fee on every transfer (audit M-6).
 contract FeeToken is ERC20 {
     constructor() ERC20("Fee", "FEE") {}
@@ -189,11 +200,65 @@ contract AuditFixesTest is Test {
         assertEq(address(contests).balance, 50 * COST, "honest contest funds untouched");
     }
 
+    function testPendingRequestCannotResetTimeout() public {
+        uint256 id = _create(address(0), COST, address(quarters));
+        _claim(alice, id, 0, 1);
+        vm.prank(creator);
+        contests.fetchRandomValues{value: VRF_FEE}(id);
+        uint256 requested = contests.randomValuesRequestedAt(id);
+        vm.warp(block.timestamp + 30 minutes);
+        vm.prank(creator);
+        vm.expectRevert(Contests.BoxesCannotBeClaimed.selector);
+        contests.fetchRandomValues{value: VRF_FEE}(id);
+        assertEq(contests.randomValuesRequestedAt(id), requested);
+    }
+
+    function testCreateSkipsLegacyGridMintedDuringMigration() public {
+        uint256 first = contests.contestIdCounter();
+        vm.startPrank(address(contests));
+        for (uint256 i; i < 100; ++i) boxes.mint(first * 100 + i);
+        vm.stopPrank();
+        vm.prank(creator);
+        contests.createContest(GAME, COST, address(0), "x", "d", address(quarters));
+        assertEq(contests.contestIdCounter(), first + 2);
+        assertEq(contests.getContestData(first + 1).creator, creator);
+    }
+
     // ---------- H-1 ----------
 
     function testEthWinnerThatRejectsIsCreditedAndOthersPaid() public {
         uint256 id = _create(address(0), COST, address(quarters));
         Rejecter r = new Rejecter();
+        // box 11 (row 1, col 1) goes to the rejecter; box 22 to alice
+        vm.prank(alice);
+        contests.claimBoxes{value: COST}(_ids(id, 11, 1), address(r));
+        _claim(alice, id, 22, 1);
+        _lockAndAssign(id);
+        // Q1..Q3 digits 1/1 (rejecter), final 2/2 (alice)
+        vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.getGameScores.selector),
+            abi.encode(uint8(1), uint8(1), uint8(1), uint8(2), uint8(1), uint8(1), uint8(1), uint8(2), uint8(100), false));
+        vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.isGameCompleted.selector), abi.encode(true));
+
+        uint256 aliceBefore = alice.balance;
+        contests.processPayouts(id);
+        uint256 pot = 2 * COST - 2 * COST * 20 / 1000;
+        uint256 q1 = pot * 150 / 1000; uint256 q2 = pot * 200 / 1000; uint256 q3 = pot * 150 / 1000;
+        assertEq(alice.balance - aliceBefore, pot - q1 - q2 - q3, "final still paid");
+        assertEq(contests.owed(address(r), address(0)), q1 + q2 + q3, "rejected amount credited");
+        assertTrue(contests.treasuryFeePaid(id));
+
+        // the rejecting wallet withdraws to another address
+        vm.prank(address(r));
+        contests.withdrawOwed(address(0), carol);
+        assertEq(contests.owed(address(r), address(0)), 0);
+        vm.prank(address(r));
+        vm.expectRevert(Contests.NothingOwed.selector);
+        contests.withdrawOwed(address(0), carol);
+    }
+
+    function testReturnBombCannotBlockOtherWinners() public {
+        uint256 id = _create(address(0), COST, address(quarters));
+        Rejecter r = Rejecter(payable(address(new ReturnBomb())));
         // box 11 (row 1, col 1) goes to the rejecter; box 22 to alice
         vm.prank(alice);
         contests.claimBoxes{value: COST}(_ids(id, 11, 1), address(r));
