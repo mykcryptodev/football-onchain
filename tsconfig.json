@@ -23,5 +23,5 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", "solidity", "cre"]
+  "exclude": ["node_modules", "solidity", "cre", "**/*.test.ts", "**/*.test.tsx"]
 }

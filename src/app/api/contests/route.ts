@@ -50,7 +50,7 @@ export async function GET() {
       );
     }
 
-    const cacheKey = getContestsListCacheKey(chain.id);
+    const cacheKey = `${getContestsListCacheKey(chain.id)}:${CONTRACTS_ADDRESS}`;
 
     // Try Redis cache first
     let cachedContests = null;
@@ -96,16 +96,25 @@ export async function GET() {
 
     const contestCountNumber = Number(contestCount);
 
+    // This deployment's ids start after the contests of the previous one
+    const firstContestId = Number(
+      await readContract({
+        contract,
+        method: "firstContestId",
+        params: [],
+      }),
+    );
+
     // Fetch all contests
     const contestPromises = Array.from(
-      { length: contestCountNumber },
+      { length: Math.max(contestCountNumber - firstContestId, 0) },
       (_, i) =>
         readContract({
           contract,
           method: "getContestData",
-          params: [i],
+          params: [firstContestId + i],
         }).catch(error => {
-          console.error(`Error fetching contest ${i}:`, error);
+          console.error(`Error fetching contest ${firstContestId + i}:`, error);
           return null;
         }),
     );
@@ -114,8 +123,9 @@ export async function GET() {
 
     // Filter out null values (contests that failed to fetch) and format
     const formattedContests: ContestListItem[] = contestsData
-      .filter((contestData): contestData is NonNullable<typeof contestData> => 
-        contestData !== null,
+      .filter(
+        (contestData): contestData is NonNullable<typeof contestData> =>
+          contestData !== null,
       )
       .map(contestData => ({
         id: Number(contestData.id),
@@ -173,10 +183,10 @@ export async function GET() {
     return NextResponse.json(
       {
         error: "Failed to fetch contests list",
-        details: process.env.NODE_ENV === "development" ? errorMessage : undefined,
+        details:
+          process.env.NODE_ENV === "development" ? errorMessage : undefined,
       },
       { status: 500 },
     );
   }
 }
-
