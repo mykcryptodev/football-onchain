@@ -47,7 +47,9 @@ contract ScoreChangesPayoutStrategy is IPayoutStrategy {
         GameScoreOracle gameScoreOracle,
         function(uint256, uint256, uint256) external view returns (address) getBoxOwner
     ) external view override returns (PayoutInfo[] memory payouts) {
-        // Get game scores and score changes from oracle
+        (bool ready,) = _validate(gameId, gameScoreOracle);
+        if (!ready) return new PayoutInfo[](0);
+
         (
             uint8 homeQ1LastDigit,
             uint8 homeQ2LastDigit,
@@ -57,98 +59,60 @@ contract ScoreChangesPayoutStrategy is IPayoutStrategy {
             uint8 awayQ2LastDigit,
             uint8 awayQ3LastDigit,
             uint8 awayFLastDigit,
-            uint8 qComplete,
-
+            ,
         ) = gameScoreOracle.getGameScores(gameId);
 
         GameScoreOracle.ScoreChangeEvent[] memory scoreChanges = gameScoreOracle.getScoreChanges(gameId);
+        uint256 n = scoreChanges.length;
 
-        // Calculate total payouts needed
-        uint256 quarterPayouts = 0;
-        if (qComplete >= 1) quarterPayouts++;
-        if (qComplete >= 2) quarterPayouts++;
-        if (qComplete >= 3) quarterPayouts++;
-        if (qComplete >= 100) quarterPayouts++;
+        // the game is complete here, so all four quarters are paid with the score changes
+        payouts = new PayoutInfo[](n + 4);
 
-        uint256 totalPayouts = quarterPayouts + scoreChanges.length;
-        payouts = new PayoutInfo[](totalPayouts);
-        uint256 currentIndex = 0;
-
-        // Calculate score change payouts (50% of pot divided evenly)
-        if (scoreChanges.length > 0) {
-            uint256 scoreChangeAllocation = (totalPot * SCORE_CHANGES_ALLOCATION_BPS) / BASIS_POINTS_DENOMINATOR;
-            uint256 perScoreChangePayout = scoreChangeAllocation / scoreChanges.length;
-
-            for (uint256 i = 0; i < scoreChanges.length; i++) {
-                GameScoreOracle.ScoreChangeEvent memory change = scoreChanges[i];
-                address winner = getBoxOwner(contestId, change.homeLastDigit, change.awayLastDigit);
-
-                payouts[currentIndex] = PayoutInfo({
-                    winner: winner,
-                    amount: perScoreChangePayout,
-                    reason: string(abi.encodePacked("Score Change #", _toString(i + 1))),
-                    quarter: 0, // Score changes are not quarter-specific
-                    eventIndex: i
-                });
-                currentIndex++;
-            }
-        }
-
-        // Calculate quarter payouts (50% of pot allocated by percentages)
-        uint256 quarterAllocation = (totalPot * QUARTERS_ALLOCATION_BPS) / BASIS_POINTS_DENOMINATOR;
-
-        // Q1 Payout
-        if (qComplete >= 1) {
-            address q1Winner = getBoxOwner(contestId, homeQ1LastDigit, awayQ1LastDigit);
-            payouts[currentIndex] = PayoutInfo({
-                winner: q1Winner,
-                amount: (quarterAllocation * Q1_QUARTER_BPS) / BASIS_POINTS_DENOMINATOR,
-                reason: "Q1 Winner",
-                quarter: 1,
-                eventIndex: 0
-            });
-            currentIndex++;
-        }
-
-        // Q2 Payout
-        if (qComplete >= 2) {
-            address q2Winner = getBoxOwner(contestId, homeQ2LastDigit, awayQ2LastDigit);
-            payouts[currentIndex] = PayoutInfo({
-                winner: q2Winner,
-                amount: (quarterAllocation * Q2_QUARTER_BPS) / BASIS_POINTS_DENOMINATOR,
-                reason: "Q2 Winner",
-                quarter: 2,
-                eventIndex: 0
-            });
-            currentIndex++;
-        }
-
-        // Q3 Payout
-        if (qComplete >= 3) {
-            address q3Winner = getBoxOwner(contestId, homeQ3LastDigit, awayQ3LastDigit);
-            payouts[currentIndex] = PayoutInfo({
-                winner: q3Winner,
-                amount: (quarterAllocation * Q3_QUARTER_BPS) / BASIS_POINTS_DENOMINATOR,
-                reason: "Q3 Winner",
-                quarter: 3,
-                eventIndex: 0
-            });
-            currentIndex++;
-        }
-
-        // Final Payout (Q4)
-        if (qComplete >= 100) {
-            address finalWinner = getBoxOwner(contestId, homeFLastDigit, awayFLastDigit);
-            payouts[currentIndex] = PayoutInfo({
-                winner: finalWinner,
-                amount: (quarterAllocation * Q4_QUARTER_BPS) / BASIS_POINTS_DENOMINATOR,
-                reason: "Final Winner",
-                quarter: 4,
-                eventIndex: 0
+        uint256 scoreChangeAllocation = (totalPot * SCORE_CHANGES_ALLOCATION_BPS) / BASIS_POINTS_DENOMINATOR;
+        uint256 perScoreChangePayout = scoreChangeAllocation / n;
+        for (uint256 i = 0; i < n; i++) {
+            GameScoreOracle.ScoreChangeEvent memory change = scoreChanges[i];
+            // the last score change takes the rounding remainder of the allocation
+            uint256 amount = i == n - 1 ? scoreChangeAllocation - perScoreChangePayout * (n - 1) : perScoreChangePayout;
+            payouts[i] = PayoutInfo({
+                winner: getBoxOwner(contestId, change.homeLastDigit, change.awayLastDigit),
+                amount: amount,
+                reason: string(abi.encodePacked("Score Change #", _toString(i + 1))),
+                quarter: 0, // Score changes are not quarter-specific
+                eventIndex: i
             });
         }
 
-        return payouts;
+        // quarter shares in one step each (no divide-before-multiply); the final
+        // takes everything left so the whole pot is paid
+        uint256 denominator = BASIS_POINTS_DENOMINATOR * BASIS_POINTS_DENOMINATOR;
+        uint256 q1 = (totalPot * QUARTERS_ALLOCATION_BPS * Q1_QUARTER_BPS) / denominator;
+        uint256 q2 = (totalPot * QUARTERS_ALLOCATION_BPS * Q2_QUARTER_BPS) / denominator;
+        uint256 q3 = (totalPot * QUARTERS_ALLOCATION_BPS * Q3_QUARTER_BPS) / denominator;
+        uint256 q4 = totalPot - scoreChangeAllocation - q1 - q2 - q3;
+
+        payouts[n] = _quarterPayout(contestId, getBoxOwner, homeQ1LastDigit, awayQ1LastDigit, q1, 1, "Q1 Winner");
+        payouts[n + 1] = _quarterPayout(contestId, getBoxOwner, homeQ2LastDigit, awayQ2LastDigit, q2, 2, "Q2 Winner");
+        payouts[n + 2] = _quarterPayout(contestId, getBoxOwner, homeQ3LastDigit, awayQ3LastDigit, q3, 3, "Q3 Winner");
+        payouts[n + 3] = _quarterPayout(contestId, getBoxOwner, homeFLastDigit, awayFLastDigit, q4, 4, "Final Winner");
+    }
+
+    function _quarterPayout(
+        uint256 contestId,
+        function(uint256, uint256, uint256) external view returns (address) getBoxOwner,
+        uint8 homeLastDigit,
+        uint8 awayLastDigit,
+        uint256 amount,
+        uint8 quarter,
+        string memory reason
+    ) internal view returns (PayoutInfo memory) {
+        return PayoutInfo({
+            winner: getBoxOwner(contestId, homeLastDigit, awayLastDigit),
+            amount: amount,
+            reason: reason,
+            quarter: quarter,
+            eventIndex: 0
+        });
     }
 
     /**
@@ -181,25 +145,27 @@ contract ScoreChangesPayoutStrategy is IPayoutStrategy {
         uint256 gameId,
         GameScoreOracle gameScoreOracle
     ) external view override returns (bool isValid, string memory reason) {
-        (,,,,,,,, , bool requestInProgress) = gameScoreOracle.getGameScores(gameId);
+        return _validate(gameId, gameScoreOracle);
+    }
 
-        if (requestInProgress) {
-            return (false, "Oracle request in progress");
-        }
-
-        // For score changes strategy, require game to be officially completed
-        // This ensures we know the total number of score changes for fair payout calculation
-        bool gameCompleted = gameScoreOracle.isGameCompleted(gameId);
-        if (!gameCompleted) {
+    /**
+     * Gate on stored data only: the game must be final and the score-change
+     * list must have been stored, so the count and the events agree.
+     */
+    function _validate(
+        uint256 gameId,
+        GameScoreOracle gameScoreOracle
+    ) internal view returns (bool, string memory) {
+        if (!gameScoreOracle.isGameCompleted(gameId)) {
             return (false, "Game must be officially completed for score change payouts");
         }
-
-        // Check if we have score change data
-        uint8 scoreChangeCount = gameScoreOracle.getTotalScoreChanges(gameId);
-        if (scoreChangeCount == 0) {
+        (,,,,,,,, uint8 qComplete,) = gameScoreOracle.getGameScores(gameId);
+        if (qComplete != 100) {
+            return (false, "Final score not recorded yet");
+        }
+        if (!gameScoreOracle.areScoreChangesAvailable(gameId) || gameScoreOracle.getTotalScoreChanges(gameId) == 0) {
             return (false, "No score changes recorded yet");
         }
-
         return (true, "");
     }
 

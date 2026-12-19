@@ -65,6 +65,9 @@ contract ContestsManagerTest is Test {
 
         // Set ContestStorage in ContestsReader
         reader.setContestStorage(address(contests));
+
+        contests.setApprovedStrategy(address(quartersOnlyStrategy), true);
+        contests.setApprovedStrategy(address(scoreChangesStrategy), true);
     }
 
     function testGetContestCurrencyForEth() public {

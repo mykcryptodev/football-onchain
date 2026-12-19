@@ -81,6 +81,7 @@ contract ContestsRefundTest is Test {
         boxes.setContests(contests);
         randomNumbers.setContests(address(contests));
         contestsManager.setContestStorage(address(contests));
+        contests.setApprovedStrategy(address(strategy), true);
         usdc = new MockERC20("USD Coin", "USDC", 6);
 
         vm.deal(alice, 100 ether);

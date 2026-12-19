@@ -21,12 +21,26 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     // contest counter
     uint256 public contestIdCounter;
 
-    // the first contest id issued by this deployment. A redeployment can start
-    // after the last id of a previous deployment so ids stay unique across both.
+    // the first contest id issued by this deployment. A redeployment that shares
+    // a Boxes collection starts after the ids that collection already holds.
     uint256 public immutable firstContestId;
 
     // true once the treasury fee for a contest has been sent
     mapping (uint256 contestId => bool paid) public treasuryFeePaid;
+
+    // payout strategies that contest creators may choose (owner managed)
+    mapping (address strategy => bool approved) public approvedStrategies;
+
+    // payouts that could not be delivered, claimable with withdrawOwed
+    mapping (address account => mapping (address currency => uint256 amount)) public owed;
+
+    // quarter payouts already made, used by Boxes metadata
+    mapping (uint256 contestId => mapping (uint8 quarter => bool paid)) public quarterPaid;
+
+    // oracle request parameters used by the score passthroughs (owner managed)
+    uint64 public oracleSubscriptionId;
+    uint32 public oracleGasLimit;
+    bytes32 public oracleJobId;
 
     // a list of all contests created
     mapping (uint256 contestId => IContestTypes.Contest contest) internal contests;
@@ -36,6 +50,10 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
 
     // the number of boxes on a grid
     uint256 private constant NUM_BOXES_IN_CONTEST = 100;
+
+    // box prices above this are rejected so price arithmetic cannot reach
+    // "transfer entire balance" sentinels such as type(uint256).max
+    uint256 public constant MAX_BOX_COST = type(uint128).max;
 
     // Treasury Address
     address public treasury;
@@ -68,6 +86,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     event ScoresRequested(uint256 indexed contestId); // someone requested random numbers for their rows and cols
     event BoxClaimed(uint256 contestId, uint256 tokenId); // someone claimed a box
     event BoxReleased(uint256 indexed contestId, uint256 indexed tokenId, address indexed owner, uint256 refund); // a box was given up for a refund before numbers were assigned
+    event PayoutOwed(address indexed account, address indexed currency, uint256 amount); // a payout could not be delivered and was credited instead
+    event OwedWithdrawn(address indexed account, address indexed currency, address to, uint256 amount);
+    event StrategyApprovalSet(address indexed strategy, bool approved);
     event GameScoresRequested(uint256 indexed gameId, bytes32 requestId); // someone requested game scores from the real world
     event GameScoresUpdated(uint256 indexed gameId, bytes32 requestId); // game scores were updated
     event GameScoreError(uint256 indexed gameId, bytes error); // there was an error fetching game scores
@@ -97,6 +118,10 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     error NotBoxOwner();
     error BoxesCannotBeReleased();
     error UnexpectedETH();
+    error InvalidPlayer();
+    error UnsupportedToken();
+    error NothingOwed();
+    error FirstContestIdTooLow();
 
     // modifier for only random numbers contract
     modifier onlyRandomNumbers() {
@@ -120,6 +145,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     )
     ConfirmedOwner(msg.sender) {
         if (treasury_ == address(0)) revert ZeroAddress();
+        // every token id below the first new id must already be taken, otherwise
+        // the first createContest would try to mint a token that exists
+        if (firstContestId_ * NUM_BOXES_IN_CONTEST < boxes_.totalSupply()) revert FirstContestIdTooLow();
         firstContestId = firstContestId_;
         contestIdCounter = firstContestId_;
         nextTokenId = firstContestId_ * NUM_BOXES_IN_CONTEST;
@@ -134,9 +162,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     ////////  CONTEST CREATOR FUNCTIONS  ///////////
     ////////////////////////////////////////////////
     /**
-        Request randomness to assign numbers to rows and cols
-        The contest creator can call this before all boxes are claimed
-        Calling this prevents future boxes from being claimed.
+        Request randomness to assign numbers to rows and cols.
+        Anyone can call this once all 100 boxes are claimed; the contest creator
+        can call it at any time. Calling this stops claims and releases.
      */
     function fetchRandomValues(uint256 _contestId) external payable nonReentrant {
         // Get the current VRF request price from RandomNumbers contract
@@ -146,17 +174,18 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         // fetch the contest
         IContestTypes.Contest storage contest = contests[_contestId];
         if (contest.randomValuesSet) revert RandomValuesAlreadyFetched();
-        if (contest.boxesClaimed != NUM_BOXES_IN_CONTEST) {
-            if (msg.sender != contest.creator) revert CallerNotContestCreator();
+        if (msg.sender != contest.creator) {
+            if (contest.creator == address(0) || _claimedBoxCount(_contestId) < NUM_BOXES_IN_CONTEST) {
+                revert CallerNotContestCreator();
+            }
         }
+
+        // close claims and releases before any external call
+        contest.boxesCanBeClaimed = false;
+        emit ScoresRequested(_contestId);
 
         // Forward the call to RandomNumbers contract
         randomNumbers.requestRandomNumbers{value: msg.value}(_contestId, msg.sender);
-
-        // Update contest state
-        contest.boxesCanBeClaimed = false;
-
-        emit ScoresRequested(_contestId);
     }
 
 
@@ -176,15 +205,8 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         address payoutStrategy
     ) external {
         if (gameId == 0) revert GameIdNotSet();
-        if (boxCost == 0) revert BoxCostNotSet();
-        if (payoutStrategy == address(0)) revert InvalidPayoutStrategy();
-
-        // Validate that the payout strategy implements the correct interface
-        try IPayoutStrategy(payoutStrategy).getStrategyType() returns (bytes32) {
-            // Strategy is valid
-        } catch {
-            revert InvalidPayoutStrategy();
-        }
+        if (boxCost == 0 || boxCost > MAX_BOX_COST) revert BoxCostNotSet();
+        if (!approvedStrategies[payoutStrategy]) revert InvalidPayoutStrategy();
 
         // Note: Title and description validation is handled in ContestsManager.updateContestInfo()
         // create the contest struct directly in storage
@@ -196,19 +218,13 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         contest.cols = defaultScores; // default cols
         contest.boxCost = IContestTypes.Cost(boxCurrency, boxCost); // the cost of a box
         contest.boxesCanBeClaimed = true; // boxes can be claimed
-        contest.payoutsPaid.totalPayoutsMade = 0; // initialize payout tracker
-        contest.payoutsPaid.totalAmountPaid = 0; // initialize payout tracker
-        contest.totalRewards = 0; // total amount collected for the contest
-        contest.boxesClaimed = 0; // no boxes have been claimed yet
-        contest.randomValues = new uint [](2); // holds random values to be used when assigning values to rows and cols
-        contest.randomValuesSet = false; // chainlink has not yet given us random values for row and col values
         contest.title = title; // the title of the contest
         contest.description = description; // the description of the contest
         contest.payoutStrategy = payoutStrategy; // the payout strategy contract
         // add this to the list of contests created by the user
         contestsByUser[msg.sender].push(contestIdCounter);
         // mint 100 nfts for this contest
-        for (uint8 i = 0; i < NUM_BOXES_IN_CONTEST;) {
+        for (uint256 i = 0; i < NUM_BOXES_IN_CONTEST;) {
             boxes.mint(nextTokenId);
             unchecked{ ++nextTokenId; }
             unchecked{ ++i; }
@@ -220,52 +236,54 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
-        Claim multiple boxes in the same contest
+        Claim multiple boxes in the same contest. The caller pays and `player`
+        receives the boxes. Boxes in the list that are already taken are skipped
+        and not charged; the call reverts only if none can be claimed.
      */
     function claimBoxes(uint256[] memory tokenIds, address player) external payable nonReentrant {
         if (tokenIds.length == 0) revert NoBoxesProvided();
         if (player == address(0)) revert ZeroAddress();
+        if (player == address(this)) revert InvalidPlayer();
         uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
         // fetch the contest
         IContestTypes.Contest storage contest = contests[contestId];
         // check to make sure that the contest still allows for boxes to be claimed
         if (!contest.boxesCanBeClaimed) revert BoxesCannotBeClaimed();
-        // determine cost based on number of boxes to claim
-        uint256 numBoxesToClaim = tokenIds.length;
-        uint256 totalCost = contest.boxCost.amount * numBoxesToClaim;
-        // check to make sure that they sent enough ETH to buy the boxes
-        if (contest.boxCost.currency == address(0)) {
-            if (totalCost > msg.value) revert InsufficientPayment();
-        } else {
-            // ETH sent with a token-priced claim would be stranded in the contract
-            if (msg.value != 0) revert UnexpectedETH();
-            // the caller pays; the player receives the boxes.
-            // safeTransferFrom will revert if the transfer fails
-            IERC20(contest.boxCost.currency).safeTransferFrom(msg.sender, address(this), totalCost);
-        }
-        // claim the boxes
-        for (uint256 i = 0; i < numBoxesToClaim;) {
+        bool isEth = contest.boxCost.currency == address(0);
+        // ETH sent with a token-priced claim would be stranded in the contract
+        if (!isEth && msg.value != 0) revert UnexpectedETH();
+
+        // claim the boxes that are still available
+        uint256 numClaimed = 0;
+        for (uint256 i = 0; i < tokenIds.length;) {
             uint256 tokenId = tokenIds[i];
             if (getTokenIdContestNumber(tokenId) != contestId) revert BoxNotInContest();
             if (tokenId >= nextTokenId) revert BoxDoesNotExist();
-            // check to make sure the box they are trying to claim isnt already claimed
-            // check that the owner of this tokenId is this contract address
-            if (boxes.ownerOf(tokenId) != address(this)) revert BoxAlreadyClaimed();
-            // claim the box by transferring the ownership of this token id from this contract to player
-            boxes.update(player, tokenId, address(this));
-            // emit event that the box was claimed
-            emit BoxClaimed(contestId, tokenId);
-            // iterate through the loop
+            // skip boxes someone else already holds
+            if (boxes.ownerOf(tokenId) == address(this)) {
+                boxes.update(player, tokenId, address(this));
+                emit BoxClaimed(contestId, tokenId);
+                unchecked{ ++numClaimed; }
+            }
             unchecked{ ++i; }
         }
-        // increase the number of boxes claimed in this game
-        contest.boxesClaimed += numBoxesToClaim;
-        // increase the total amount in the contest by the total amount purchased by this user
+        if (numClaimed == 0) revert BoxAlreadyClaimed();
+
+        uint256 totalCost = contest.boxCost.amount * numClaimed;
+        contest.boxesClaimed += numClaimed;
         contest.totalRewards += totalCost;
 
-        // refund any excess ETH to whoever sent it
-        if (contest.boxCost.currency == address(0) && msg.value > totalCost) {
-            _sendEth(msg.sender, msg.value - totalCost);
+        if (isEth) {
+            if (totalCost > msg.value) revert InsufficientPayment();
+            // refund any excess ETH to whoever sent it
+            if (msg.value > totalCost) _sendEth(msg.sender, msg.value - totalCost);
+        } else {
+            // the received amount must match exactly: fee-on-transfer and similar
+            // tokens would leave the pooled balance short of what is owed
+            IERC20 token = IERC20(contest.boxCost.currency);
+            uint256 balanceBefore = token.balanceOf(address(this));
+            token.safeTransferFrom(msg.sender, address(this), totalCost);
+            if (token.balanceOf(address(this)) - balanceBefore != totalCost) revert UnsupportedToken();
         }
     }
 
@@ -307,6 +325,23 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
+        Withdraw payouts that could not be delivered when they were made,
+        optionally to a different address.
+     */
+    function withdrawOwed(address currency, address to) external nonReentrant {
+        if (to == address(0)) revert ZeroAddress();
+        uint256 amount = owed[msg.sender][currency];
+        if (amount == 0) revert NothingOwed();
+        owed[msg.sender][currency] = 0;
+        emit OwedWithdrawn(msg.sender, currency, to, amount);
+        if (currency == address(0)) {
+            _sendEth(to, amount);
+        } else {
+            IERC20(currency).safeTransfer(to, amount);
+        }
+    }
+
+    /**
      * @dev Process all available payouts for a contest using its payout strategy
      */
     function processPayouts(uint256 contestId) external nonReentrant {
@@ -321,45 +356,50 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         // Calculate total pot after treasury fee
         uint256 totalPotAfterFee = contest.totalRewards - (contest.totalRewards * TREASURY_FEE / PERCENT_DENOMINATOR);
 
-        // Get all payouts from the strategy
+        IPayoutStrategy.PayoutInfo[] memory payouts;
         try strategy.calculatePayouts(
             contestId,
             contest.gameId,
             totalPotAfterFee,
             gameScoreOracle,
             this.getBoxOwner
-        ) returns (IPayoutStrategy.PayoutInfo[] memory payouts) {
-
-            // Process each payout
-            for (uint256 i = 0; i < payouts.length; i++) {
-                IPayoutStrategy.PayoutInfo memory payout = payouts[i];
-
-                // Generate unique payout ID
-                bytes32 payoutId = keccak256(abi.encodePacked(
-                    contestId,
-                    payout.quarter,
-                    payout.eventIndex,
-                    payout.reason
-                ));
-
-                // Check if this payout has already been made
-                if (!contest.payoutsPaid.payoutsMade[payoutId]) {
-                    // Mark payout as made
-                    contest.payoutsPaid.payoutsMade[payoutId] = true;
-                    contest.payoutsPaid.totalPayoutsMade++;
-                    contest.payoutsPaid.totalAmountPaid += payout.amount;
-
-                    // Send the payout
-                    _sendReward(payout.winner, payout.amount, contest.boxCost.currency);
-                }
-            }
-
-            // Send treasury fee if final payout is complete
-            _sendTreasuryFeeIfComplete(contest);
-
+        ) returns (IPayoutStrategy.PayoutInfo[] memory result) {
+            payouts = result;
         } catch {
             revert PayoutCalculationFailed();
         }
+
+        address currency = contest.boxCost.currency;
+        for (uint256 i = 0; i < payouts.length; i++) {
+            IPayoutStrategy.PayoutInfo memory payout = payouts[i];
+
+            // Generate unique payout ID
+            bytes32 payoutId = keccak256(abi.encodePacked(
+                contestId,
+                payout.quarter,
+                payout.eventIndex,
+                payout.reason
+            ));
+
+            // Skip payouts that have already been made
+            if (contest.payoutsPaid.payoutsMade[payoutId]) continue;
+
+            // no strategy can pay out more than this contest's own pot: clamp to
+            // what is left so a faulty strategy or drifting oracle data cannot
+            // reach other contests' funds or lock the remaining payouts
+            uint256 remaining = totalPotAfterFee - contest.payoutsPaid.totalAmountPaid;
+            uint256 amount = payout.amount > remaining ? remaining : payout.amount;
+
+            contest.payoutsPaid.payoutsMade[payoutId] = true;
+            contest.payoutsPaid.totalPayoutsMade++;
+            contest.payoutsPaid.totalAmountPaid += amount;
+            if (payout.quarter != 0) quarterPaid[contestId][payout.quarter] = true;
+
+            _sendReward(payout.winner, amount, currency);
+        }
+
+        // Send treasury fee if final payout is complete
+        _sendTreasuryFeeIfComplete(contest);
     }
 
     /**
@@ -389,40 +429,47 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
      * @dev Send treasury fee if all payouts are complete
      */
     function _sendTreasuryFeeIfComplete(IContestTypes.Contest storage contest) internal {
-        // Check if game is officially completed
         if (treasuryFeePaid[contest.id]) return;
         bool gameCompleted = gameScoreOracle.isGameCompleted(contest.gameId);
 
         if (gameCompleted) {
             treasuryFeePaid[contest.id] = true;
-            _sendTreasuryFee(contest.totalRewards, contest.boxCost.currency);
+            _pay(treasury, contest.totalRewards * TREASURY_FEE / PERCENT_DENOMINATOR, contest.boxCost.currency);
         }
     }
 
+    /**
+        Request fresh quarter scores. The oracle request parameters come from
+        owner configuration; the caller's values are ignored. The signature is
+        kept so existing callers keep working.
+     */
     function fetchFreshGameScores(
-        uint64 subscriptionId,
-        uint32 gasLimit,
-        bytes32 jobId,
+        uint64,
+        uint32,
+        bytes32,
         uint256 gameId
     ) external {
         gameScoreOracle.fetchGameScores(
-            subscriptionId,
-            gasLimit,
-            jobId,
+            oracleSubscriptionId,
+            oracleGasLimit,
+            oracleJobId,
             gameId
         );
     }
 
+    /**
+        Request score changes. See fetchFreshGameScores for the parameters.
+     */
     function fetchFreshScoreChanges(
-        uint64 subscriptionId,
-        uint32 gasLimit,
-        bytes32 jobId,
+        uint64,
+        uint32,
+        bytes32,
         uint256 gameId
     ) external {
         gameScoreOracle.fetchScoreChanges(
-            subscriptionId,
-            gasLimit,
-            jobId,
+            oracleSubscriptionId,
+            oracleGasLimit,
+            oracleJobId,
             gameId
         );
     }
@@ -431,51 +478,50 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     ///////////   INTERNAL FUNCTIONS     ///////////
     ////////////////////////////////////////////////
     /**
-        Returns true if the user owns a box in the given contest
+        Count the boxes of a contest held by someone other than this contract.
+        Ownership is the source of truth: boxes can be sent back to this
+        contract with a plain ERC721 transfer without touching boxesClaimed.
      */
-    function _userOwnsBoxInContest (address user, uint256 contestId) internal view returns (bool) {
-        // tokenIds 0-99 belong to contestId 0, 100-199 belong to contestId 1, etc.
-        // if the user owns an NFT with a tokenId that is less than 100, then they own a box in contestId 0
-        uint256 tokenIdRangeToCheck = contestId * 100;
-        for (uint8 i = 0; i < 100; i++) {
-            if (boxes.ownerOf(tokenIdRangeToCheck + i) == user) {
-                return true;
+    function _claimedBoxCount(uint256 contestId) internal view returns (uint256 count) {
+        uint256 firstToken = contestId * NUM_BOXES_IN_CONTEST;
+        for (uint256 i = 0; i < NUM_BOXES_IN_CONTEST;) {
+            if (boxes.ownerOf(firstToken + i) != address(this)) {
+                unchecked{ ++count; }
             }
-        }
-        return false;
-    }
-
-    /**
-        Send ETH to the treasury account based on the treasury fee amount
-     */
-    function _sendTreasuryFee (uint256 totalRewards, address currency) internal {
-        if (currency == address(0)) {
-            _sendEth(treasury, totalRewards * TREASURY_FEE / PERCENT_DENOMINATOR);
-        } else {
-            IERC20(currency).safeTransfer(treasury, totalRewards * TREASURY_FEE / PERCENT_DENOMINATOR);
+            unchecked{ ++i; }
         }
     }
 
     /**
-        Send ETH to the treasury account based on the treasury fee amount
+        Pay a winner. Winnings on a box nobody owns are split between the
+        treasury and the caller of processPayouts.
      */
     function _sendReward(address winner, uint256 amount, address currency) internal {
-        // if nobody claimed this box, send half of the reward to the treasury and the other half to the user who executed this
-        // otherwise send the total winnings to the winner
         if (winner == address(this)) {
-            if (currency == address(0)) {
-                _sendEth(treasury, amount / 2);
-                _sendEth(msg.sender, amount / 2);
-            } else {
-                IERC20(currency).safeTransfer(treasury, amount / 2);
-                IERC20(currency).safeTransfer(msg.sender, amount / 2);
-            }
+            uint256 half = amount / 2;
+            _pay(treasury, half, currency);
+            _pay(msg.sender, amount - half, currency);
         } else {
-            if (currency == address(0)) {
-                _sendEth(winner, amount);
-            } else {
-                IERC20(currency).safeTransfer(winner, amount);
-            }
+            _pay(winner, amount, currency);
+        }
+    }
+
+    /**
+        Send a payout without letting a failed transfer block anyone else:
+        if the transfer fails, the amount is credited to `to` in `owed`.
+     */
+    function _pay(address to, uint256 amount, address currency) internal {
+        if (amount == 0) return;
+        bool sent;
+        if (currency == address(0)) {
+            (sent,) = payable(to).call{ value: amount }("");
+        } else {
+            (bool ok, bytes memory data) = currency.call(abi.encodeCall(IERC20.transfer, (to, amount)));
+            sent = ok && (data.length == 0 ? currency.code.length > 0 : abi.decode(data, (bool)));
+        }
+        if (!sent) {
+            owed[to][currency] += amount;
+            emit PayoutOwed(to, currency, amount);
         }
     }
 
@@ -518,20 +564,46 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         gameScoreOracle = GameScoreOracle(gameScoreOracle_);
     }
 
+    /**
+        Allow or disallow a payout strategy for new contests. Contests that
+        already use a strategy keep it.
+     */
+    function setApprovedStrategy(address strategy, bool approved) external onlyOwner {
+        if (strategy == address(0)) revert ZeroAddress();
+        if (approved) {
+            // sanity check that it speaks the strategy interface
+            IPayoutStrategy(strategy).getStrategyType();
+        }
+        approvedStrategies[strategy] = approved;
+        emit StrategyApprovalSet(strategy, approved);
+    }
+
+    /**
+        Set the oracle request parameters used by the score passthroughs.
+     */
+    function setOracleRequestConfig(uint64 subscriptionId, uint32 gasLimit, bytes32 jobId) external onlyOwner {
+        oracleSubscriptionId = subscriptionId;
+        oracleGasLimit = gasLimit;
+        oracleJobId = jobId;
+    }
+
     ////////////////////////////////////////////////
     ///////////      READ FUNCTIONS      ///////////
     ////////////////////////////////////////////////
     /**
-        Given a contest and tokenId, return the assigned scores for the box's row and col position
+        Given a contest and tokenId, return the assigned scores for the box's row and col position.
+        Returns (0, 0) for contests this deployment does not hold, so metadata
+        for boxes minted by an earlier deployment does not revert.
      */
     function fetchBoxScores(
         uint256 contestId, uint256 tokenId
     ) public view returns(uint256 rowScore, uint256 colScore) {
         IContestTypes.Contest storage contest = contests[contestId];
+        if (contest.rows.length != 10 || contest.cols.length != 10) return (0, 0);
         uint256 boxId = tokenId % 100; // makes this a number between 0-99
         // get the row and col positions of the box
         uint256 colPosition = boxId % 10; // box 45 becomes 5, 245 becomes 5, etc.
-        uint256 rowPosition = (boxId - colPosition) * 100 / 1000; // 92 - 2 = 90. 90 * 100 = 9000. 9000 / 1000 = 9th row
+        uint256 rowPosition = boxId / 10; // box 92 is in row 9
         // get the scores of the box
         rowScore = contest.rows[rowPosition];
         colScore = contest.cols[colPosition];
@@ -600,15 +672,12 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
-     * @dev Check if a reward has been paid for a quarter (for Boxes contract compatibility)
-     * This is a simplified version that checks if any payout has been made
-     * In the new system, we don't track quarters specifically anymore
-     * TODO: we need to update the contest to check for unpaid winners
+     * @dev Read by Boxes metadata, which shows "Has Unclaimed Rewards" when this
+     * returns false. Returns true once the payout for `quarter` has been made,
+     * so the deployed Boxes contract shows the correct value.
      */
-    function hasUnclaimedRewards(uint256 contestId, uint8 quarter) external pure returns (bool) {
-        // For now, return false to indicate rewards are always claimable
-        // The new payout system handles this differently through processPayouts()
-        return false;
+    function hasUnclaimedRewards(uint256 contestId, uint8 quarter) external view returns (bool) {
+        return quarterPaid[contestId][quarter];
     }
 
     // Essential getter functions (optimized)
@@ -620,9 +689,14 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         return contests[contestId].rows;
     }
 
+    /**
+     * Quarters a box won, using the same convention as payouts: the row is the
+     * home digit and the column is the away digit. ContestsManager compares the
+     * first argument with the away digit, so the arguments are passed swapped.
+     */
     function getWinningQuarters(uint256 contestId, uint256 rowScore, uint256 colScore, IContestTypes.GameScore memory gameScores) public view returns (uint8[] memory) {
         if (!contests[contestId].randomValuesSet) return new uint8[](0);
-        return contestsManager.calculateWinningQuarters(rowScore, colScore, gameScores);
+        return contestsManager.calculateWinningQuarters(colScore, rowScore, gameScores);
     }
 
     function getGameScores(uint256 gameId) public view returns (IContestTypes.GameScore memory) {
@@ -632,13 +706,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
-     * @dev Whenever an {IERC721} `tokenId` token is transferred to this contract via {IERC721-safeTransferFrom}
-     * by `operator` from `from`, this function is called.
-     *
-     * It must return its Solidity selector to confirm the token transfer.
-     * If any other value is returned or the interface is not implemented by the recipient, the transfer will be reverted.
-     *
-     * The selector can be obtained in Solidity with `IERC721Receiver.onERC721Received.selector`.
+     * @dev Accepts Boxes NFTs (the Boxes contract mints with _safeMint to this contract).
      */
     function onERC721Received(
         address,
@@ -649,16 +717,19 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         return this.onERC721Received.selector;
     }
 
-    // Add function for RandomNumbers contract to call back
+    /**
+     * Callback from RandomNumbers. Ignores contests that do not exist, are not
+     * waiting for numbers, already have numbers, or receive malformed arrays,
+     * so a retried or stray request can never change assigned numbers.
+     */
     function fulfillRandomNumbers(
         uint256 contestId,
         uint8[] memory rows,
         uint8[] memory cols
     ) external onlyRandomNumbers {
         IContestTypes.Contest storage contest = contests[contestId];
-        // a retried request can be fulfilled more than once; keep the first
-        // assignment so numbers never change after payouts may have started
-        if (contest.randomValuesSet) return;
+        if (contest.creator == address(0) || contest.boxesCanBeClaimed || contest.randomValuesSet) return;
+        if (rows.length != 10 || cols.length != 10) return;
         contest.randomValuesSet = true;
         contest.rows = rows;
         contest.cols = cols;
@@ -667,7 +738,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     }
 
     /**
-        Update contest title and/or description - only callable by ContestsReader
+        Update contest title and/or description - only callable by ContestsManager
      */
     function updateContestInfoInternal(uint256 _contestId, string memory _newTitle, string memory _newDescription) external onlyContestsManager {
         IContestTypes.Contest storage contest = contests[_contestId];

@@ -6,12 +6,6 @@ import {UpgradeContests} from "../../script/UpgradeContests.s.sol";
 import {Contests} from "../src/Contests.sol";
 import {Boxes} from "../src/Boxes.sol";
 import {ContestsManager} from "../src/ContestsManager.sol";
-import {RandomNumbers} from "../src/RandomNumbers.sol";
-
-interface IOwnable2Step {
-    function transferOwnership(address) external;
-    function acceptOwnership() external;
-}
 
 /// Runs script/UpgradeContests.s.sol against live Base state.
 /// Skipped unless BASE_RPC_URL and CURRENT_CONTESTS are set, e.g.
@@ -28,12 +22,11 @@ contract UpgradeContestsForkTest is Test {
         vm.createSelectFork(rpc);
         // public RPCs are load balanced; stay a few blocks behind the tip
         vm.rollFork(block.number - 20);
+
         Contests current = Contests(currentAddr);
         Boxes boxes = current.boxes();
-        RandomNumbers rn = current.randomNumbers();
         ContestsManager manager = current.contestsManager();
         uint256 legacyCount = current.contestIdCounter();
-        address strategy = current.getContestData(legacyCount - 1).payoutStrategy;
 
         // hand ownership to a test key so the script can broadcast as owner
         (address owner, uint256 key) = makeAddrAndKey("owner");
@@ -41,24 +34,24 @@ contract UpgradeContestsForkTest is Test {
         vm.startPrank(boxes.owner());
         boxes.transferOwnership(owner);
         manager.transferOwnership(owner);
-        IOwnable2Step(address(rn)).transferOwnership(owner);
         vm.stopPrank();
-        vm.prank(owner);
-        IOwnable2Step(address(rn)).acceptOwnership();
 
         vm.setEnv("PRIVATE_KEY", vm.toString(key));
-        Contests next = new UpgradeContests().run();
+        UpgradeContests.Deployment memory d = new UpgradeContests().run();
+        Contests next = d.contests;
 
         assertEq(address(boxes.contests()), address(next));
-        assertEq(address(rn.contests()), address(next));
         assertEq(address(manager.contestStorage()), address(next));
+        assertEq(address(d.randomNumbers.contests()), address(next));
         assertEq(next.firstContestId(), legacyCount);
         assertEq(next.treasury(), current.treasury());
         assertEq(address(next.gameScoreOracle()), address(current.gameScoreOracle()));
+        assertTrue(next.approvedStrategies(address(d.quartersOnly)));
+        assertTrue(next.approvedStrategies(address(d.scoreChanges)));
 
         // create, claim, release on the repointed live contracts
         vm.prank(owner);
-        next.createContest(1, 1e14, address(0), "fork", "d", strategy);
+        next.createContest(1, 1e14, address(0), "fork", "d", address(d.quartersOnly));
         uint256 id = legacyCount;
         uint256[] memory ids = new uint256[](1);
         ids[0] = id * 100 + 5;
@@ -73,8 +66,18 @@ contract UpgradeContestsForkTest is Test {
         assertEq(player.balance, before + 1e14);
         assertEq(boxes.ownerOf(ids[0]), address(next));
 
-        // the old contract can no longer mint into Boxes
+        // the new RandomNumbers is accepted by the live VRF wrapper
+        vm.txGasPrice(block.basefee + 1);
+        vm.prank(owner);
+        next.fetchRandomValues{value: 0.001 ether}(id);
+        assertFalse(next.getContestData(id).boxesCanBeClaimed);
+
+        // legacy box metadata no longer reverts
+        assertGt(bytes(boxes.tokenURI(0)).length, 0);
+
+        // the old contract can no longer mint into Boxes, which also closes
+        // audit C-1 on the legacy deployment
         vm.expectRevert();
-        current.createContest(1, 1, address(0), "x", "d", strategy);
+        current.createContest(1, 1, address(0), "x", "d", address(d.quartersOnly));
     }
 }
