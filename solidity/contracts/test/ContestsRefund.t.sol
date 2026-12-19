@@ -359,17 +359,22 @@ contract ContestsRefundTest is Test {
         assertFalse(contests.getContestData(contestId).boxesCanBeClaimed);
     }
 
-    function testRefundReopensCreatorOnlyAssignment() public {
+    function testOnceFilledAnyoneCanAssignEvenAfterARelease() public {
         uint256 contestId = _createEthContest();
         _fillEth(contestId);
+        assertTrue(contests.gridFilled(contestId));
         vm.prank(alice);
         contests.releaseBoxes(_ids(contestId, 0, 1));
         vm.prank(carol);
-        vm.expectRevert(Contests.CallerNotContestCreator.selector);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
-        // refilling the grid lets anyone assign again
-        _claimEth(bob, _ids(contestId, 0, 1));
+        assertFalse(contests.getContestData(contestId).boxesCanBeClaimed);
+    }
+
+    function testCreatorOnlyBeforeTheGridHasFilled() public {
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 99));
         vm.prank(carol);
+        vm.expectRevert(Contests.CallerNotContestCreator.selector);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
     }
 
@@ -418,14 +423,16 @@ contract ContestsRefundTest is Test {
         assertEq(usdc.balanceOf(bob), 0);
     }
 
-    function testErc20ClaimRejectsEth() public {
+    function testErc20ClaimReturnsUnusedEth() public {
         uint256 contestId = _createUsdcContest();
         usdc.mint(alice, USDC_COST);
         vm.startPrank(alice);
         usdc.approve(address(contests), USDC_COST);
-        vm.expectRevert(Contests.UnexpectedETH.selector);
-        contests.claimBoxes{value: 1}(_ids(contestId, 0, 1), alice);
+        uint256 before = alice.balance;
+        contests.claimBoxes{value: 1 ether}(_ids(contestId, 0, 1), alice);
         vm.stopPrank();
+        assertEq(alice.balance, before, "ETH sent with a token claim is returned");
+        assertEq(address(contests).balance, 0);
     }
 
     function testEthOverpaymentReturnsToPayer() public {
@@ -483,7 +490,7 @@ contract ContestsRefundTest is Test {
         assertEq(address(contests).balance, 10 * BOX_COST);
     }
 
-    function testRefundedBoxWinIsSplitLikeAnyUnclaimedBox() public {
+    function testRefundedBoxWinIsSharedBySoldBoxes() public {
         uint256 contestId = _createEthContest();
         _fillEth(contestId);
         // alice gives up box 37, then the creator locks the grid with 99 boxes
@@ -491,6 +498,7 @@ contract ContestsRefundTest is Test {
         contests.releaseBoxes(_ids(contestId, 37, 1));
         vm.prank(creator);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        assertEq(contests.soldBoxesAtLock(contestId), 99);
         _assignNumbers(contestId);
         _mockFinishedGame(3, 7);
 
@@ -500,8 +508,107 @@ contract ContestsRefundTest is Test {
         uint256 carolBefore = carol.balance;
         vm.prank(carol);
         contests.processPayouts(contestId);
-        assertEq(carol.balance - carolBefore, afterFee / 2, "caller half");
-        assertEq(treasury.balance - treasuryBefore, afterFee / 2 + pot * 20 / 1000, "treasury half + fee");
+        assertEq(carol.balance, carolBefore, "caller gets nothing");
+        assertEq(treasury.balance - treasuryBefore, pot * 20 / 1000, "treasury gets only the fee");
+        assertEq(contests.unsoldWinnings(contestId), afterFee);
+
+        uint256 aliceBefore = alice.balance;
+        uint256 bobBefore = bob.balance;
+        vm.prank(carol);
+        contests.distributeUnsoldShare(_ids(contestId, 0, 100));
+        uint256 perBox = afterFee / 99;
+        assertEq(alice.balance - aliceBefore, perBox * 49, "alice holds 49 boxes");
+        assertEq(bob.balance - bobBefore, perBox * 50, "bob holds 50 boxes");
+    }
+
+    function testFillingClaimRequestsNumbersWithSpareEth() public {
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 99));
+        uint256 before = bob.balance;
+        vm.prank(bob);
+        contests.claimBoxes{value: BOX_COST + 1 ether}(_ids(contestId, 99, 1), bob);
+        assertFalse(contests.getContestData(contestId).boxesCanBeClaimed, "numbers requested");
+        assertEq(before - bob.balance, BOX_COST + VRF_FEE, "paid box + VRF fee, rest returned");
+    }
+
+    function testFillingClaimUsesRandomnessFund() public {
+        contests.fundRandomness{value: 0.01 ether}();
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 99));
+        _claimEth(bob, _ids(contestId, 99, 1)); // exact payment, no spare
+        assertFalse(contests.getContestData(contestId).boxesCanBeClaimed, "numbers requested");
+        assertEq(contests.randomnessFund(), 0.01 ether - VRF_FEE);
+    }
+
+    function testFillingClaimWithoutFundingJustLatches() public {
+        uint256 contestId = _createEthContest();
+        _fillEth(contestId);
+        assertTrue(contests.gridFilled(contestId));
+        assertTrue(contests.getContestData(contestId).boxesCanBeClaimed, "no request without funding");
+    }
+
+    function testOnlyOwnerWithdrawsFundAndOnlyTheFund() public {
+        contests.fundRandomness{value: 0.01 ether}();
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 10));
+        vm.prank(alice);
+        vm.expectRevert();
+        contests.withdrawRandomnessFund(0.01 ether, alice);
+        vm.expectRevert();
+        contests.withdrawRandomnessFund(0.02 ether, carol);
+        contests.withdrawRandomnessFund(0.01 ether, carol);
+        assertEq(address(contests).balance, 10 * BOX_COST);
+    }
+
+    function testReopenAfterRandomnessTimeout() public {
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 5));
+        vm.prank(creator);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        vm.expectRevert(Contests.ContestCannotBeReopened.selector);
+        contests.reopenContest(contestId);
+        vm.warp(block.timestamp + 1 hours);
+        vm.prank(carol);
+        contests.reopenContest(contestId);
+        // refunds work again
+        uint256 before = alice.balance;
+        vm.prank(alice);
+        contests.releaseBoxes(_ids(contestId, 0, 5));
+        assertEq(alice.balance - before, 5 * BOX_COST);
+        // a late answer to the old request is ignored
+        _assignNumbers(contestId);
+        assertFalse(contests.isRandomValuesSet(contestId));
+    }
+
+    function testRefundWhenGameNeverReports() public {
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 3));
+        vm.prank(creator);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        _assignNumbers(contestId);
+        vm.mockCall(address(gameScoreOracle), abi.encodeWithSelector(GameScoreOracle.isGameCompleted.selector), abi.encode(false));
+        vm.prank(alice);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(contestId, 0, 3));
+        vm.warp(block.timestamp + 30 days);
+        uint256 before = alice.balance;
+        vm.prank(alice);
+        contests.refundUnreportedContest(_ids(contestId, 0, 3));
+        assertEq(alice.balance - before, 3 * BOX_COST);
+        assertEq(contests.getContestData(contestId).totalRewards, 0);
+    }
+
+    function testNoUnreportedRefundOnceGameCompletes() public {
+        uint256 contestId = _createEthContest();
+        _claimEth(alice, _ids(contestId, 0, 3));
+        vm.prank(creator);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        _assignNumbers(contestId);
+        vm.warp(block.timestamp + 31 days);
+        vm.mockCall(address(gameScoreOracle), abi.encodeWithSelector(GameScoreOracle.isGameCompleted.selector), abi.encode(true));
+        vm.prank(alice);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(contestId, 0, 3));
     }
 
     // ---------- fuzz ----------

@@ -362,16 +362,20 @@ contract AuditFixesTest is Test {
     function testPublicRequestUsesRealOwnership() public {
         uint256 id = _create(address(0), COST, address(quarters));
         _claim(alice, id, 0, 50);
-        _claim(bob, id, 50, 50);
-        // bob sends a box back with a plain transfer: the counter still says 100
+        _claim(bob, id, 50, 49);
+        // bob sends a box back with a plain transfer, then buys it again:
+        // the counter reads 100 but only 99 boxes are really held
         vm.prank(bob);
-        boxes.transferFrom(bob, address(contests), id * 100 + 99);
+        boxes.transferFrom(bob, address(contests), id * 100 + 98);
+        _claim(bob, id, 98, 1);
         assertEq(contests.getContestData(id).boxesClaimed, 100);
+        assertFalse(contests.gridFilled(id));
         vm.prank(carol);
         vm.expectRevert(Contests.CallerNotContestCreator.selector);
         contests.fetchRandomValues{value: VRF_FEE}(id);
-        // someone buys it again: the counter reads 101 but the grid is really full
+        // the real 100th box fills the grid
         _claim(carol, id, 99, 1);
+        assertTrue(contests.gridFilled(id));
         vm.prank(carol);
         contests.fetchRandomValues{value: VRF_FEE}(id);
     }
@@ -479,15 +483,25 @@ contract AuditFixesTest is Test {
         assertEq(t.balanceOf(alice), 1);
     }
 
-    function testUnsoldBoxSplitHasNoDust() public {
+    function testUnsoldBoxWinningsAllGoToSoldBoxes() public {
         uint256 id = _create(address(0), 101, address(quarters));
         vm.prank(alice);
         contests.claimBoxes{value: 101}(_ids(id, 0, 1), alice);
         _lockAndAssign(id);
         _mockScores(9, 9, 100, true); // box 99 is unsold
+        uint256 carolBefore = carol.balance;
         vm.prank(carol);
         contests.processPayouts(id);
+        assertEq(carol.balance, carolBefore, "caller gets nothing for unsold boxes");
+        assertEq(contests.unsoldWinnings(id), 99);
+        // anyone can push the share to the box owner
+        uint256 aliceBefore = alice.balance;
+        vm.prank(carol);
+        contests.distributeUnsoldShare(_ids(id, 0, 100));
+        assertEq(alice.balance - aliceBefore, 99);
         assertEq(address(contests).balance, 0, "every unit paid out");
+        vm.expectRevert(Contests.NothingOwed.selector);
+        contests.distributeUnsoldShare(_ids(id, 0, 1));
     }
 
     // ---------- L-9 ----------
