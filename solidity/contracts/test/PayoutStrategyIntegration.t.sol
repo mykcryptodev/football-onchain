@@ -87,7 +87,8 @@ contract PayoutStrategyIntegrationTest is Test {
             boxes,
             gameScoreOracle,
             contestsManager,
-            randomNumbers
+            randomNumbers,
+            0
         );
 
         // Set the Contests contract address in Boxes and RandomNumbers

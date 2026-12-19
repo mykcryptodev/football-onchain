@@ -4,6 +4,7 @@ pragma solidity ^0.8.22;
 
 import {SafeERC20, IERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ConfirmedOwner} from "@chainlink/contracts/src/v0.8/shared/access/ConfirmedOwner.sol";
 import {GameScoreOracle} from "./GameScoreOracle.sol";
 import {Boxes} from "./Boxes.sol";
@@ -12,13 +13,20 @@ import {IContestTypes} from "./IContestTypes.sol";
 import {RandomNumbers} from "./RandomNumbers.sol";
 import {IPayoutStrategy} from "./IPayoutStrategy.sol";
 
-contract Contests is ConfirmedOwner, IERC721Receiver {
+contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public nextTokenId;
 
     // contest counter
-    uint256 public contestIdCounter = 0;
+    uint256 public contestIdCounter;
+
+    // the first contest id issued by this deployment. A redeployment can start
+    // after the last id of a previous deployment so ids stay unique across both.
+    uint256 public immutable firstContestId;
+
+    // true once the treasury fee for a contest has been sent
+    mapping (uint256 contestId => bool paid) public treasuryFeePaid;
 
     // a list of all contests created
     mapping (uint256 contestId => IContestTypes.Contest contest) internal contests;
@@ -59,6 +67,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
     event ScoresAssigned(uint256 indexed contestId); // rows and cols were assigned values via the random values from chainlink
     event ScoresRequested(uint256 indexed contestId); // someone requested random numbers for their rows and cols
     event BoxClaimed(uint256 contestId, uint256 tokenId); // someone claimed a box
+    event BoxReleased(uint256 indexed contestId, uint256 indexed tokenId, address indexed owner, uint256 refund); // a box was given up for a refund before numbers were assigned
     event GameScoresRequested(uint256 indexed gameId, bytes32 requestId); // someone requested game scores from the real world
     event GameScoresUpdated(uint256 indexed gameId, bytes32 requestId); // game scores were updated
     event GameScoreError(uint256 indexed gameId, bytes error); // there was an error fetching game scores
@@ -84,6 +93,10 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
     error InvalidPayoutStrategy();
     error PayoutAlreadyMade();
     error PayoutCalculationFailed();
+    error NoBoxesProvided();
+    error NotBoxOwner();
+    error BoxesCannotBeReleased();
+    error UnexpectedETH();
 
     // modifier for only random numbers contract
     modifier onlyRandomNumbers() {
@@ -102,10 +115,14 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
         Boxes boxes_,
         GameScoreOracle gameScoreOracle_,
         ContestsManager contestsManager_,
-        RandomNumbers randomNumbers_
+        RandomNumbers randomNumbers_,
+        uint256 firstContestId_
     )
     ConfirmedOwner(msg.sender) {
         if (treasury_ == address(0)) revert ZeroAddress();
+        firstContestId = firstContestId_;
+        contestIdCounter = firstContestId_;
+        nextTokenId = firstContestId_ * NUM_BOXES_IN_CONTEST;
         treasury = treasury_;
         boxes = boxes_;
         gameScoreOracle = gameScoreOracle_;
@@ -121,7 +138,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
         The contest creator can call this before all boxes are claimed
         Calling this prevents future boxes from being claimed.
      */
-    function fetchRandomValues(uint256 _contestId) external payable {
+    function fetchRandomValues(uint256 _contestId) external payable nonReentrant {
         // Get the current VRF request price from RandomNumbers contract
         uint256 requiredFee = randomNumbers.getCurrentRequestPrice();
         if (msg.value < requiredFee) revert InsufficientPayment();
@@ -205,7 +222,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
     /**
         Claim multiple boxes in the same contest
      */
-    function claimBoxes(uint256[] memory tokenIds, address player) external payable {
+    function claimBoxes(uint256[] memory tokenIds, address player) external payable nonReentrant {
+        if (tokenIds.length == 0) revert NoBoxesProvided();
+        if (player == address(0)) revert ZeroAddress();
         uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
         // fetch the contest
         IContestTypes.Contest storage contest = contests[contestId];
@@ -218,11 +237,14 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
         if (contest.boxCost.currency == address(0)) {
             if (totalCost > msg.value) revert InsufficientPayment();
         } else {
-            // transfer the tokens to this contract. safeTransferFrom will revert if the transfer fails
-            IERC20(contest.boxCost.currency).safeTransferFrom(player, address(this), totalCost);
+            // ETH sent with a token-priced claim would be stranded in the contract
+            if (msg.value != 0) revert UnexpectedETH();
+            // the caller pays; the player receives the boxes.
+            // safeTransferFrom will revert if the transfer fails
+            IERC20(contest.boxCost.currency).safeTransferFrom(msg.sender, address(this), totalCost);
         }
         // claim the boxes
-        for (uint8 i = 0; i < numBoxesToClaim;) {
+        for (uint256 i = 0; i < numBoxesToClaim;) {
             uint256 tokenId = tokenIds[i];
             if (getTokenIdContestNumber(tokenId) != contestId) revert BoxNotInContest();
             if (tokenId >= nextTokenId) revert BoxDoesNotExist();
@@ -241,16 +263,53 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
         // increase the total amount in the contest by the total amount purchased by this user
         contest.totalRewards += totalCost;
 
-        // refund any excess ETH that was sent
-        if (msg.value > totalCost) {
-            _sendEth(player, msg.value - totalCost);
+        // refund any excess ETH to whoever sent it
+        if (contest.boxCost.currency == address(0) && msg.value > totalCost) {
+            _sendEth(msg.sender, msg.value - totalCost);
+        }
+    }
+
+    /**
+        Give up boxes and get back what was paid for them.
+        Only the current owner of each box can release it, and only while the
+        contest is still open for claims: once random values are requested or
+        assigned, boxes can no longer be released.
+        Released boxes go back to this contract and can be claimed again.
+     */
+    function releaseBoxes(uint256[] calldata tokenIds) external nonReentrant {
+        uint256 numBoxesToRelease = tokenIds.length;
+        if (numBoxesToRelease == 0) revert NoBoxesProvided();
+        uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
+        IContestTypes.Contest storage contest = contests[contestId];
+        if (!contest.boxesCanBeClaimed || contest.randomValuesSet) revert BoxesCannotBeReleased();
+
+        uint256 boxCost = contest.boxCost.amount;
+        for (uint256 i = 0; i < numBoxesToRelease;) {
+            uint256 tokenId = tokenIds[i];
+            if (getTokenIdContestNumber(tokenId) != contestId) revert BoxNotInContest();
+            if (boxes.ownerOf(tokenId) != msg.sender) revert NotBoxOwner();
+            // move the box back to this contract; passing the owner as auth makes
+            // the Boxes contract re-check that msg.sender owns it
+            boxes.update(address(this), tokenId, msg.sender);
+            emit BoxReleased(contestId, tokenId, msg.sender, boxCost);
+            unchecked{ ++i; }
+        }
+
+        uint256 refund = boxCost * numBoxesToRelease;
+        contest.boxesClaimed -= numBoxesToRelease;
+        contest.totalRewards -= refund;
+
+        if (contest.boxCost.currency == address(0)) {
+            _sendEth(msg.sender, refund);
+        } else {
+            IERC20(contest.boxCost.currency).safeTransfer(msg.sender, refund);
         }
     }
 
     /**
      * @dev Process all available payouts for a contest using its payout strategy
      */
-    function processPayouts(uint256 contestId) external {
+    function processPayouts(uint256 contestId) external nonReentrant {
         IContestTypes.Contest storage contest = contests[contestId];
         if (!contest.randomValuesSet) revert RewardsNotClaimable();
 
@@ -331,9 +390,11 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
      */
     function _sendTreasuryFeeIfComplete(IContestTypes.Contest storage contest) internal {
         // Check if game is officially completed
+        if (treasuryFeePaid[contest.id]) return;
         bool gameCompleted = gameScoreOracle.isGameCompleted(contest.gameId);
 
         if (gameCompleted) {
+            treasuryFeePaid[contest.id] = true;
             _sendTreasuryFee(contest.totalRewards, contest.boxCost.currency);
         }
     }
@@ -595,6 +656,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver {
         uint8[] memory cols
     ) external onlyRandomNumbers {
         IContestTypes.Contest storage contest = contests[contestId];
+        // a retried request can be fulfilled more than once; keep the first
+        // assignment so numbers never change after payouts may have started
+        if (contest.randomValuesSet) return;
         contest.randomValuesSet = true;
         contest.rows = rows;
         contest.cols = cols;

@@ -56,7 +56,8 @@ contract ContestsManagerTest is Test {
             boxes,
             gameScoreOracle,
             reader,
-            randomNumbers
+            randomNumbers,
+            0
         );
 
         // set boxes
