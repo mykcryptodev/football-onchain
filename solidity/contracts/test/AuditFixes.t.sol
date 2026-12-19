@@ -338,13 +338,91 @@ contract AuditFixesTest is Test {
         contests.setGameKickoffs(ids, times);
         vm.warp(times[0] + 30 days);
         bytes memory query = abi.encodeWithSignature("gameScores(uint256)", GAME);
-        vm.mockCall(address(oracle), query, abi.encode(GAME, 0, false, false, 0, 0, 0));
+        vm.mockCall(address(oracle), query, abi.encode(GAME, 100, false, true, 0, 0, 0));
         vm.expectRevert(Contests.RefundNotAvailable.selector);
         contests.refundUnreportedContest(_ids(id, 0, 1));
         vm.mockCallRevert(address(oracle), query, "offline");
         vm.expectRevert();
         contests.refundUnreportedContest(_ids(id, 0, 1));
         assertFalse(contests.refundMode(id));
+    }
+
+    function _scheduledGrid() internal returns (uint256 id, uint256 deadline) {
+        id = _create(address(0), COST, address(quarters));
+        _claim(alice, id, 0, 1);
+        _claim(bob, id, 1, 1);
+        _lockAndAssign(id);
+        uint256[] memory ids = new uint256[](1);
+        uint64[] memory times = new uint64[](1);
+        ids[0] = GAME; times[0] = uint64(block.timestamp + 1 days);
+        contests.setGameKickoffs(ids, times);
+        deadline = times[0] + 30 days;
+        vm.warp(times[0] + 1 hours);
+    }
+
+    function testBlankPregameRowDoesNotBlockRefund() public {
+        (uint256 id, uint256 deadline) = _scheduledGrid();
+        vm.warp(deadline);
+        vm.mockCall(address(oracle), abi.encodeWithSignature("gameScores(uint256)", GAME),
+            abi.encode(GAME, 0, false, false, 0, 0, 0));
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.cancelContest(id);
+    }
+
+    function testCancelledAfterQ1KeepsWinningsAndSplitsOnlyBalance() public {
+        (uint256 id, uint256 deadline) = _scheduledGrid();
+        _mockScores(0, 0, 1, false);
+        uint256 a = alice.balance;
+        uint256 b = bob.balance;
+        contests.processPayouts(id);
+        uint256 q1 = alice.balance - a;
+        assertGt(q1, 0);
+        vm.warp(deadline - 1);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.cancelContest(id);
+        vm.warp(deadline);
+        vm.prank(carol);
+        vm.expectRevert();
+        contests.cancelContest(id);
+        contests.cancelContest(id);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.cancelContest(id);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.refundUnreportedContest(_ids(id, 0, 1));
+        _mockScores(0, 0, 100, true);
+        vm.expectRevert(Contests.RewardsNotClaimable.selector);
+        contests.processPayouts(id);
+        vm.prank(carol);
+        contests.distributeUnsoldShare(_ids(id, 0, 1));
+        contests.distributeUnsoldShare(_ids(id, 0, 100));
+        assertEq(alice.balance - a, q1 + (2 * COST - q1) / 2);
+        assertEq(bob.balance - b, (2 * COST - q1) / 2);
+        assertEq(address(contests).balance, 0);
+        vm.expectRevert(Contests.NothingOwed.selector);
+        contests.distributeUnsoldShare(_ids(id, 0, 2));
+    }
+
+    function testCancelPreservesPriorUnsoldCredits() public {
+        (uint256 id, uint256 deadline) = _scheduledGrid();
+        _mockScores(9, 9, 1, false);
+        contests.processPayouts(id);
+        uint256 a = alice.balance;
+        uint256 b = bob.balance;
+        contests.distributeUnsoldShare(_ids(id, 0, 1));
+        vm.warp(deadline);
+        contests.cancelContest(id);
+        contests.distributeUnsoldShare(_ids(id, 0, 2));
+        assertEq(alice.balance - a, COST);
+        assertEq(bob.balance - b, COST);
+    }
+
+    function testCannotCancelFinalEvenIfUnpaid() public {
+        (uint256 id, uint256 deadline) = _scheduledGrid();
+        _mockScores(0, 0, 100, true);
+        vm.warp(deadline);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.cancelContest(id);
     }
 
     function testIncompleteFinalCannotTriggerSweep() public {

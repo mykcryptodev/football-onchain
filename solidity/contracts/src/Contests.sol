@@ -48,6 +48,9 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     // last time a contest was reopened after a stuck numbers request
     mapping (uint256 contestId => uint256 timestamp) public reopenedAt;
 
+    mapping (uint256 contestId => bool) public cancelled;
+    event ContestCancelled(uint256 indexed contestId, uint256 remaining);
+
     // set once a contest whose game never produced a payout switches to refunds
     mapping (uint256 contestId => bool refunding) public refundMode;
 
@@ -494,7 +497,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
         IContestTypes.Contest storage contest = contests[contestId];
         if (!refundMode[contestId]) {
-            if (!_refundAvailable(contest)) revert RefundNotAvailable();
+            if (cancelled[contestId] || !_refundAvailable(contest)) revert RefundNotAvailable();
             refundMode[contestId] = true;
             emit RefundModeStarted(contestId);
         }
@@ -532,14 +535,33 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         uint256 kickoff = gameKickoff[contest.gameId];
         if (!contest.randomValuesSet || contest.payoutsPaid.totalPayoutsMade != 0
             || kickoff == 0 || block.timestamp < kickoff + RESULT_TIMEOUT) return false;
-        // CRE writes the game ID even for 0-0. A failed read must never authorize a refund.
-        (uint256 reportedId, uint8 quarter,, bool completed, uint256 scores, uint256 digits, uint8 changes)
+        // A pregame poll writes an ID without scores. A real 0-0 final still sets completed.
+        (, uint8 quarter,, bool completed, uint256 scores, uint256 digits, uint8 changes)
             = gameScoreOracle.gameScores(contest.gameId);
-        return reportedId == 0 && quarter == 0 && !completed && scores == 0 && digits == 0 && changes == 0;
+        return quarter == 0 && !completed && scores == 0 && digits == 0 && changes == 0;
+    }
+
+    /// The oracle has no cancellation flag. The owner attests to an abandoned game
+    /// only after 30 days. Anyone can then push shares via distributeUnsoldShare.
+    function cancelContest(uint256 contestId) external onlyOwner nonReentrant {
+        IContestTypes.Contest storage grid = contests[contestId];
+        uint256 kickoff = gameKickoff[grid.gameId];
+        if (kickoff == 0 || block.timestamp < kickoff + RESULT_TIMEOUT
+            || !grid.randomValuesSet || soldBoxesAtLock[contestId] == 0
+            || cancelled[contestId] || refundMode[contestId] || treasuryFeePaid[contestId]
+            || quarterPaid[contestId][4] || gameScoreOracle.isGameCompleted(grid.gameId)) {
+            revert RefundNotAvailable();
+        }
+        cancelled[contestId] = true;
+        // Paid includes owed credits and earlier unsold awards. Preserve the
+        // cumulative per-token claims; return the uncharged treasury fee too.
+        uint256 remaining = grid.totalRewards - grid.payoutsPaid.totalAmountPaid;
+        unsoldWinnings[contestId] += remaining;
+        emit ContestCancelled(contestId, remaining);
     }
 
     /**
-        Pay out the share of winnings that landed on unsold boxes. Each box that
+        Pay out unsold winnings and any cancelled contest balance. Each box that
         was sold when numbers were requested gets an equal share, paid to the
         box's current owner. Anyone can call this for any boxes of one contest,
         so a whole contest can be settled in one call; boxes with nothing due
@@ -571,14 +593,15 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
 
     /**
         Send the rounding remainder of the unsold-box share to the treasury once
-        the final payout and the treasury fee have been paid, so the pool can no
+        cancelled or after final settlement, so the pool can no
         longer grow. Anyone can call.
      */
     function sweepUnsoldRemainder(uint256 contestId) external nonReentrant {
         uint256 sold = soldBoxesAtLock[contestId];
         IContestTypes.Contest storage grid = contests[contestId];
         uint256 net = grid.totalRewards - grid.totalRewards * TREASURY_FEE / PERCENT_DENOMINATOR;
-        if (grid.payoutsPaid.totalAmountPaid != net || !treasuryFeePaid[contestId] || !quarterPaid[contestId][4]
+        if ((!cancelled[contestId] && (grid.payoutsPaid.totalAmountPaid != net
+            || !treasuryFeePaid[contestId] || !quarterPaid[contestId][4]))
             || unsoldRemainderSwept[contestId] || sold == 0) revert NothingOwed();
         uint256 pool = unsoldWinnings[contestId];
         uint256 remainder = pool - (pool / sold) * sold;
@@ -600,7 +623,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
      */
     function processPayouts(uint256 contestId) external nonReentrant {
         IContestTypes.Contest storage contest = contests[contestId];
-        if (!contest.randomValuesSet || refundMode[contestId]) revert RewardsNotClaimable();
+        if (!contest.randomValuesSet || refundMode[contestId] || cancelled[contestId]) revert RewardsNotClaimable();
 
         // Validate game state with the payout strategy
         IPayoutStrategy strategy = IPayoutStrategy(contest.payoutStrategy);
