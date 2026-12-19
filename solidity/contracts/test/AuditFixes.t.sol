@@ -448,6 +448,7 @@ contract AuditFixesTest is Test {
     // ---------- M-4 ----------
 
     function testScorePassthroughUsesOwnerConfig() public {
+        _create(address(0), COST, address(quarters)); // GAME now has a contest
         contests.setOracleRequestConfig(6, 300000, bytes32("job"));
         vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.fetchGameScores.selector), abi.encode(bytes32(0)));
         vm.expectCall(address(oracle), abi.encodeCall(GameScoreOracle.fetchGameScores, (6, 300000, bytes32("job"), GAME)));
@@ -455,6 +456,73 @@ contract AuditFixesTest is Test {
         contests.fetchFreshGameScores(999, 1, bytes32("evil"), GAME);
     }
 
+    function testScorePassthroughRejectsGamesWithoutContests() public {
+        vm.expectRevert(Contests.UnknownGame.selector);
+        contests.fetchFreshGameScores(0, 0, bytes32(0), 123456);
+        vm.expectRevert(Contests.UnknownGame.selector);
+        contests.fetchFreshScoreChanges(0, 0, bytes32(0), 123456);
+    }
+
+    function testTitleAndDescriptionLengthCapped() public {
+        bytes memory longTitle = new bytes(101);
+        bytes memory longDesc = new bytes(501);
+        vm.expectRevert(Contests.TitleTooLong.selector);
+        contests.createContest(GAME, COST, address(0), string(longTitle), "d", address(quarters));
+        vm.expectRevert(Contests.DescriptionTooLong.selector);
+        contests.createContest(GAME, COST, address(0), "t", string(longDesc), address(quarters));
+    }
+
+    function testSpareChangeToRejecterIsCredited() public {
+        uint256 id = _create(address(0), COST, address(quarters));
+        Rejecter r = new Rejecter();
+        vm.deal(address(r), 1 ether);
+        _claim(bob, id, 1, 1);
+        // the rejecter asks for boxes 0 and 1 but box 1 is taken: it pays for one
+        vm.prank(address(r));
+        contests.claimBoxes{value: 2 * COST}(_ids(id, 0, 2), address(r));
+        assertEq(boxes.ownerOf(id * 100), address(r));
+        assertEq(contests.owed(address(r), address(0)), COST, "change credited, claim not reverted");
+    }
+
+    function testAnyoneCanPushOwedToWinner() public {
+        BlockingToken t = new BlockingToken();
+        uint256 id = _create(address(t), 1e6, address(quarters));
+        t.mint(alice, 1e6);
+        vm.startPrank(alice);
+        t.approve(address(contests), 1e6);
+        contests.claimBoxes(_ids(id, 33, 1), alice);
+        vm.stopPrank();
+        _lockAndAssign(id);
+        _mockScores(3, 3, 100, true);
+        t.setBlocked(alice, true);
+        contests.processPayouts(id);
+        uint256 pot = 1e6 - 1e6 * 20 / 1000;
+        t.setBlocked(alice, false);
+        vm.prank(carol);
+        contests.withdrawOwedFor(alice, address(t));
+        assertEq(t.balanceOf(alice), pot);
+        assertEq(contests.owed(alice, address(t)), 0);
+    }
+
+    function testUnsoldRemainderSweptToTreasury() public {
+        uint256 id = _create(address(0), 17, address(quarters));
+        vm.prank(alice);
+        contests.claimBoxes{value: 17 * 3}(_ids(id, 0, 3), alice);
+        _lockAndAssign(id);
+        _mockScores(9, 9, 100, true); // box 99 unsold
+        vm.prank(carol);
+        contests.processPayouts(id);
+        uint256 pool = contests.unsoldWinnings(id);
+        assertGt(pool % 3, 0, "test needs a remainder");
+        vm.prank(carol);
+        contests.distributeUnsoldShare(_ids(id, 0, 3));
+        uint256 before = treasury.balance;
+        contests.sweepUnsoldRemainder(id);
+        assertEq(treasury.balance - before, pool % 3);
+        assertEq(address(contests).balance, 0);
+        vm.expectRevert(Contests.NothingOwed.selector);
+        contests.sweepUnsoldRemainder(id);
+    }
     function testOnlyOwnerSetsOracleConfig() public {
         vm.prank(bob);
         vm.expectRevert();
@@ -571,13 +639,14 @@ contract AuditFixesTest is Test {
 
     // ---------- L-9 ----------
 
-    function testFirstContestIdMustClearExistingTokens() public {
+    function testFirstContestIdStartsAfterExistingTokens() public {
         _create(address(0), COST, address(quarters)); // mints tokens 0..99
-        vm.expectRevert(Contests.FirstContestIdTooLow.selector);
-        new Contests(treasury, boxes, oracle, manager, rn, 0);
-        new Contests(treasury, boxes, oracle, manager, rn, 1);
+        Contests next = new Contests(treasury, boxes, oracle, manager, rn, 0);
+        assertEq(next.firstContestId(), 1, "lifted past the existing grid");
+        assertEq(next.nextTokenId(), 100);
+        Contests later = new Contests(treasury, boxes, oracle, manager, rn, 5);
+        assertEq(later.firstContestId(), 5, "a higher floor is kept");
     }
-
     function testBoxScoresForUnknownContestDoNotRevert() public view {
         (uint256 r, uint256 c) = contests.fetchBoxScores(42, 4242);
         assertEq(r + c, 0);
