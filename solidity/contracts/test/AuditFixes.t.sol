@@ -307,30 +307,44 @@ contract AuditFixesTest is Test {
 
     // ---------- H-2 ----------
 
-    function testGameAnchoredRefundWindow() public {
+    function testScheduleAuthorizationAndFreeze() public {
+        uint256[] memory ids = new uint256[](2);
+        uint64[] memory times = new uint64[](2);
+        ids[0] = GAME; ids[1] = GAME + 1;
+        times[0] = uint64(block.timestamp + 1 days); times[1] = times[0] + 1 days;
+        vm.prank(alice);
+        vm.expectRevert();
+        contests.setGameKickoffs(ids, times);
+        contests.setGameKickoffs(ids, times);
+        times[0] += 1 hours;
+        contests.setGameKickoffs(ids, times);
+        assertEq(contests.gameKickoff(GAME + 1), times[1]);
+        vm.warp(times[0]);
+        times[0] += 1 days;
+        vm.expectRevert(Contests.InvalidKickoff.selector);
+        contests.setGameKickoffs(ids, times);
+    }
+
+    function testMissingScheduleAndZeroScoreReportBlockRefunds() public {
         uint256 id = _create(address(0), COST, address(quarters));
         _claim(alice, id, 0, 1);
         _lockAndAssign(id);
-        vm.warp(block.timestamp + 95 days);
-        _mockScores(1, 1, 1, false);
-        vm.expectRevert(Contests.GameNotCompleted.selector);
-        contests.markGameCompleted(id);
+        vm.warp(block.timestamp + 100 days);
         vm.expectRevert(Contests.RefundNotAvailable.selector);
         contests.refundUnreportedContest(_ids(id, 0, 1));
-        _mockScores(1, 1, 100, true);
+        uint256[] memory ids = new uint256[](1);
+        uint64[] memory times = new uint64[](1);
+        ids[0] = GAME; times[0] = uint64(block.timestamp + 1 days);
+        contests.setGameKickoffs(ids, times);
+        vm.warp(times[0] + 30 days);
+        bytes memory query = abi.encodeWithSignature("gameScores(uint256)", GAME);
+        vm.mockCall(address(oracle), query, abi.encode(GAME, 0, false, false, 0, 0, 0));
         vm.expectRevert(Contests.RefundNotAvailable.selector);
         contests.refundUnreportedContest(_ids(id, 0, 1));
-        vm.prank(carol);
-        contests.markGameCompleted(id);
-        vm.warp(block.timestamp + 30 days - 1);
-        contests.markGameCompleted(id);
-        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        vm.mockCallRevert(address(oracle), query, "offline");
+        vm.expectRevert();
         contests.refundUnreportedContest(_ids(id, 0, 1));
-        vm.warp(block.timestamp + 1);
-        uint256 before = alice.balance;
-        vm.prank(bob);
-        contests.refundUnreportedContest(_ids(id, 0, 1));
-        assertEq(alice.balance - before, COST);
+        assertFalse(contests.refundMode(id));
     }
 
     function testIncompleteFinalCannotTriggerSweep() public {

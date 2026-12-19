@@ -51,8 +51,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     // set once a contest whose game never produced a payout switches to refunds
     mapping (uint256 contestId => bool refunding) public refundMode;
 
-    // first time anyone recorded that the contest's game is complete
-    mapping (uint256 contestId => uint256 timestamp) public gameCompletedSeenAt;
+    mapping (uint256 gameId => uint64 kickoff) public gameKickoff;
 
     // unsold-share rounding remainder already swept to the treasury
     mapping (uint256 contestId => bool swept) public unsoldRemainderSwept;
@@ -71,11 +70,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     // after a reopen, numbers cannot be requested again for this long, so
     // holders get a real window to release their boxes
     uint256 public constant REOPEN_GRACE = 1 hours;
-    // refunds open when nothing has been paid and either the oracle still has
-    // no score for the game RESULT_TIMEOUT after numbers were assigned, or the
-    // game was recorded complete at least POST_GAME_TIMEOUT ago
-    uint256 public constant RESULT_TIMEOUT = 90 days;
-    uint256 public constant POST_GAME_TIMEOUT = 30 days;
+    uint256 public constant RESULT_TIMEOUT = 30 days;
 
     // same limits ContestsManager applies when a title or description is edited
     uint256 public constant MAX_TITLE_LENGTH = 100;
@@ -139,7 +134,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     event ContestReopened(uint256 indexed contestId);
     event RandomnessFunded(address indexed from, uint256 amount);
     event RefundModeStarted(uint256 indexed contestId);
-    event GameCompletedRecorded(uint256 indexed contestId, uint256 timestamp);
+    event GameKickoffSet(uint256 indexed gameId, uint64 kickoff);
     event UnsoldShareClaimed(uint256 indexed contestId, uint256 indexed tokenId, address indexed owner, uint256 amount);
     event GameScoresRequested(uint256 indexed gameId, bytes32 requestId); // someone requested game scores from the real world
     event GameScoresUpdated(uint256 indexed gameId, bytes32 requestId); // game scores were updated
@@ -180,7 +175,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
     error TitleTooLong();
     error DescriptionTooLong();
     error InsufficientGas();
-    error GameNotCompleted();
+    error InvalidKickoff();
 
     // modifier for only random numbers contract
     modifier onlyRandomNumbers() {
@@ -487,7 +482,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
 
     /**
         Refund a contest whose game never produced a payout. Available after
-        30 days from recorded completion or 90 days without scores, only if no
+        30 days from scheduled kickoff without a score report, only if no
         payout of any kind has been made. The first call switches the contest to
         refund mode, which blocks payouts for good, so the payout split can never
         change after money has moved. Anyone can call this; each listed box's
@@ -499,7 +494,7 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         uint256 contestId = getTokenIdContestNumber(tokenIds[0]);
         IContestTypes.Contest storage contest = contests[contestId];
         if (!refundMode[contestId]) {
-            if (!_refundAvailable(contestId, contest)) revert RefundNotAvailable();
+            if (!_refundAvailable(contest)) revert RefundNotAvailable();
             refundMode[contestId] = true;
             emit RefundModeStarted(contestId);
         }
@@ -521,34 +516,26 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
         }
     }
 
-    /**
-        Record that the contest's game is complete, which starts the clock for
-        refunds if no payout follows. Anyone can call this; later calls keep the
-        first time.
-     */
-    function markGameCompleted(uint256 contestId) external {
-        IContestTypes.Contest storage contest = contests[contestId];
-        if (!contest.randomValuesSet || !gameScoreOracle.isGameCompleted(contest.gameId)) revert GameNotCompleted();
-        if (gameCompletedSeenAt[contestId] == 0) {
-            gameCompletedSeenAt[contestId] = block.timestamp;
-            emit GameCompletedRecorded(contestId, block.timestamp);
+    /// Load or reschedule games before their scheduled kickoff. All grids share the same deadline.
+    function setGameKickoffs(uint256[] calldata ids, uint64[] calldata times) external onlyOwner {
+        if (ids.length == 0 || ids.length != times.length) revert InvalidKickoff();
+        for (uint256 i; i < ids.length; ++i) {
+            uint64 previous = gameKickoff[ids[i]];
+            if (ids[i] == 0 || times[i] <= block.timestamp
+                || (previous != 0 && previous <= block.timestamp)) revert InvalidKickoff();
+            gameKickoff[ids[i]] = times[i];
+            emit GameKickoffSet(ids[i], times[i]);
         }
     }
 
-    /**
-        Refunds are possible only if nothing has been paid and either the oracle
-        has no score at all RESULT_TIMEOUT after the numbers were assigned, or
-        the game was recorded complete at least POST_GAME_TIMEOUT ago. A
-        finished game with a known result stays payable for POST_GAME_TIMEOUT.
-     */
-    function _refundAvailable(uint256 contestId, IContestTypes.Contest storage contest) internal view returns (bool) {
-        uint256 assignedAt = randomValuesAssignedAt[contestId];
-        if (!contest.randomValuesSet || assignedAt == 0 || contest.payoutsPaid.totalPayoutsMade != 0) return false;
-        uint256 completedAt = gameCompletedSeenAt[contestId];
-        if (completedAt != 0) return block.timestamp >= completedAt + POST_GAME_TIMEOUT;
-        if (block.timestamp < assignedAt + RESULT_TIMEOUT) return false;
-        (,,,,,,,, uint8 qComplete,) = gameScoreOracle.getGameScores(contest.gameId);
-        return qComplete == 0 && !gameScoreOracle.isGameCompleted(contest.gameId);
+    function _refundAvailable(IContestTypes.Contest storage contest) internal view returns (bool) {
+        uint256 kickoff = gameKickoff[contest.gameId];
+        if (!contest.randomValuesSet || contest.payoutsPaid.totalPayoutsMade != 0
+            || kickoff == 0 || block.timestamp < kickoff + RESULT_TIMEOUT) return false;
+        // CRE writes the game ID even for 0-0. A failed read must never authorize a refund.
+        (uint256 reportedId, uint8 quarter,, bool completed, uint256 scores, uint256 digits, uint8 changes)
+            = gameScoreOracle.gameScores(contest.gameId);
+        return reportedId == 0 && quarter == 0 && !completed && scores == 0 && digits == 0 && changes == 0;
     }
 
     /**

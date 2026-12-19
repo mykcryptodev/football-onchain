@@ -660,18 +660,22 @@ contract ContestsRefundTest is Test {
         contests.releaseBoxes(_ids(contestId, 0, 1));
         assertEq(alice.balance - before, BOX_COST);
     }
-    function testRefundModeAfterNinetyDaysWithoutPayouts() public {
+    function testRefundModeThirtyDaysAfterKickoffWithoutReports() public {
         uint256 contestId = _createEthContest();
         _claimEth(alice, _ids(contestId, 0, 3));
         _claimEth(bob, _ids(contestId, 3, 2));
         vm.prank(creator);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
         _assignNumbers(contestId);
-        uint256 t0 = block.timestamp;
-        vm.warp(t0 + 89 days);
+        uint256[] memory games = new uint256[](1);
+        uint64[] memory times = new uint64[](1);
+        games[0] = GAME_ID;
+        times[0] = uint64(block.timestamp + 120 days);
+        contests.setGameKickoffs(games, times);
+        vm.warp(times[0] + 30 days - 1);
         vm.expectRevert(Contests.RefundNotAvailable.selector);
         contests.refundUnreportedContest(_ids(contestId, 0, 5));
-        vm.warp(t0 + 90 days);
+        vm.warp(times[0] + 30 days);
         uint256 aliceBefore = alice.balance;
         uint256 bobBefore = bob.balance;
         // anyone can push the refunds for every box in one call
@@ -694,6 +698,11 @@ contract ContestsRefundTest is Test {
         vm.prank(creator);
         contests.fetchRandomValues{value: VRF_FEE}(contestId);
         _assignNumbers(contestId);
+        uint256[] memory games = new uint256[](1);
+        uint64[] memory times = new uint64[](1);
+        games[0] = GAME_ID;
+        times[0] = uint64(block.timestamp + 1 days);
+        contests.setGameKickoffs(games, times);
         // Q1 only (live payout), then the game never finishes
         vm.mockCall(address(gameScoreOracle), abi.encodeWithSelector(GameScoreOracle.getGameScores.selector),
             abi.encode(uint8(1), uint8(0), uint8(0), uint8(0), uint8(1), uint8(0), uint8(0), uint8(0), uint8(1), false));
