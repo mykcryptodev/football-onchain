@@ -545,9 +545,15 @@ contract Contests is ConfirmedOwner, IERC721Receiver, ReentrancyGuard {
 
     /// A completed game blocks cancellation only if its strategy accepts the final.
     /// A final it can never pay (e.g. 0-0 for score changes) would otherwise lock the pot.
+    /// A score-change final whose list is not stored yet is payable later, not never:
+    /// only a final that recorded zero score changes (a real 0-0) counts as unpayable.
     function _finalIsPayable(IContestTypes.Contest storage grid) internal view returns (bool ok) {
         if (!gameScoreOracle.isGameCompleted(grid.gameId)) return false;
-        (ok,) = IPayoutStrategy(grid.payoutStrategy).validateGameState(grid.gameId, gameScoreOracle);
+        IPayoutStrategy strategy = IPayoutStrategy(grid.payoutStrategy);
+        (ok,) = strategy.validateGameState(grid.gameId, gameScoreOracle);
+        if (!ok && strategy.requiresScoreChanges()) {
+            ok = gameScoreOracle.getTotalScoreChanges(grid.gameId) != 0;
+        }
     }
 
     /// The oracle has no cancellation flag. The owner attests to an abandoned game

@@ -420,6 +420,24 @@ contract AuditFixesTest is Test {
         assertEq(address(contests).balance, 0);
     }
 
+    function testScoreChangesFinalAwaitingListCannotBeCancelled() public {
+        // audit 1328 L-1: a final whose score-change list is not stored yet is
+        // payable later, so the owner must not be able to cancel it
+        uint256 id = _create(address(0), COST, address(scoreChanges));
+        _claim(alice, id, 0, 1);
+        _lockAndAssign(id);
+        uint256[] memory ids = new uint256[](1);
+        uint64[] memory times = new uint64[](1);
+        ids[0] = GAME; times[0] = uint64(block.timestamp + 1 days);
+        contests.setGameKickoffs(ids, times);
+        _mockScores(3, 7, 100, true);
+        vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.areScoreChangesAvailable.selector), abi.encode(false));
+        vm.mockCall(address(oracle), abi.encodeWithSelector(GameScoreOracle.getTotalScoreChanges.selector), abi.encode(uint8(9)));
+        vm.warp(times[0] + 30 days);
+        vm.expectRevert(Contests.RefundNotAvailable.selector);
+        contests.cancelContest(id);
+    }
+
     function testCancelledAfterQ1KeepsWinningsAndSplitsOnlyBalance() public {
         (uint256 id, uint256 deadline) = _scheduledGrid();
         _mockScores(0, 0, 1, false);
