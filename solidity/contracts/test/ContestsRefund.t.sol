@@ -580,6 +580,36 @@ contract ContestsRefundTest is Test {
         assertFalse(contests.isRandomValuesSet(contestId));
     }
 
+    function testRetryRandomnessWhilePending() public {
+        uint256 contestId = _createEthContest();
+        _fillEth(contestId);
+        vm.prank(carol);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        // VRF never answers; anyone can ask again (grid was full) without waiting
+        vm.prank(bob);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        _assignNumbers(contestId);
+        assertTrue(contests.isRandomValuesSet(contestId));
+        vm.prank(bob);
+        vm.expectRevert(Contests.RandomValuesAlreadyFetched.selector);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+    }
+
+    function testReopenThenRequestAgain() public {
+        uint256 contestId = _createEthContest();
+        _fillEth(contestId);
+        vm.prank(carol);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        vm.warp(block.timestamp + 1 hours);
+        contests.reopenContest(contestId);
+        assertTrue(contests.getContestData(contestId).boxesCanBeClaimed);
+        // a fresh request after reopening, by anyone, because the grid filled once
+        vm.prank(carol);
+        contests.fetchRandomValues{value: VRF_FEE}(contestId);
+        _assignNumbers(contestId);
+        assertTrue(contests.isRandomValuesSet(contestId));
+    }
+
     function testRefundWhenGameNeverReports() public {
         uint256 contestId = _createEthContest();
         _claimEth(alice, _ids(contestId, 0, 3));
