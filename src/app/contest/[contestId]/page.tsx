@@ -128,8 +128,7 @@ export default function ContestPage() {
     selectedUserAddress,
   ]);
 
-  const { handleClaimBoxes: claimBoxes, isLoading: isClaimingBoxes } =
-    useClaimBoxes();
+  const { handleClaimBoxes: claimBoxes, claimStep } = useClaimBoxes();
 
   const handleClaimBoxes = async () => {
     if (!selectedBoxes || selectedBoxes.length === 0) {
@@ -219,20 +218,22 @@ export default function ContestPage() {
 
         {/* Stats */}
         <ContestStats contest={contest} />
-        <div className="grid lg:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Football Grid */}
-          <div className="lg:col-span-2">
+          <div className="min-w-0 lg:col-span-2">
             <FootballGrid
-              key={`${contest.id}-${contest.boxesClaimed}-${boxOwners.length}`}
+              key={contest.id}
               boxOwners={boxOwners}
+              claimStep={claimStep}
               contest={contest}
               gameScore={gameScore}
-              isClaimingBoxes={isClaimingBoxes}
               listings={listings}
               selectedBoxes={selectedBoxes}
               onBoxClick={handleBoxClick}
               onClaimBoxes={handleClaimBoxes}
               onClaimedBoxClick={handleClaimedBoxClick}
+              onClear={() => setSelectedBoxes([])}
+              onUndo={() => setSelectedBoxes(prev => prev.slice(0, -1))}
             />
           </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Trophy } from "lucide-react";
+import { Plus, Trophy } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo } from "react";
@@ -49,13 +49,8 @@ function EmptyState({ message }: { message: string }) {
   return (
     <div className="text-center py-12">
       <Trophy className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-      <h3 className="text-lg font-semibold mb-2">No Contests Available</h3>
+      <h3 className="text-lg font-semibold mb-2">No matching contests</h3>
       <p className="text-muted-foreground">{message}</p>
-      <Link href="/contest/create">
-        <Button className="mt-4" variant="outline">
-          Create a Contest
-        </Button>
-      </Link>
     </div>
   );
 }
@@ -107,8 +102,7 @@ function JoinContestContent() {
       ? tabParam
       : "open";
   const gameFilterParam = searchParams.get("gameId") ?? "all";
-  const selectedGameId =
-    gameFilterParam === "all" ? "all" : gameFilterParam;
+  const selectedGameId = gameFilterParam === "all" ? "all" : gameFilterParam;
 
   const boxesAddress = boxes[chain.id];
   const { data: ownedContestIds = [], isLoading: isLoadingOwnedContests } =
@@ -204,10 +198,7 @@ function JoinContestContent() {
       .map(gameId => {
         const details = gameDetailsMap.get(gameId);
         const dateLabel = formatGameDate(details?.date);
-        const matchupLabel = getMatchupLabel(
-          gameScoresMap.get(gameId),
-          gameId,
-        );
+        const matchupLabel = getMatchupLabel(gameScoresMap.get(gameId), gameId);
         const dateValue = details?.date
           ? new Date(details.date).getTime()
           : null;
@@ -242,15 +233,13 @@ function JoinContestContent() {
 
   const openContests = useMemo(
     () =>
-      filteredContests.filter(
-        c => c.boxesCanBeClaimed && c.boxesClaimed < 100,
-      ),
+      filteredContests.filter(c => c.boxesCanBeClaimed && c.boxesClaimed < 100),
     [filteredContests],
   );
   const closedContests = useMemo(
     () =>
       filteredContests.filter(
-        c => !c.boxesCanBeClaimed && c.boxesClaimed < 100,
+        c => !c.boxesCanBeClaimed || c.boxesClaimed >= 100,
       ),
     [filteredContests],
   );
@@ -259,8 +248,7 @@ function JoinContestContent() {
     [ownedContestIds],
   );
   const yoursContests = useMemo(
-    () =>
-      filteredContests.filter(contest => ownedContestIdSet.has(contest.id)),
+    () => filteredContests.filter(contest => ownedContestIdSet.has(contest.id)),
     [filteredContests, ownedContestIdSet],
   );
 
@@ -288,7 +276,7 @@ function JoinContestContent() {
   if (error) {
     return (
       <div className="min-h-screen bg-background">
-        <main className="container mx-auto px-4 py-8">
+        <main className="container mx-auto px-4 py-5 sm:py-8">
           <div className="text-center">
             <h1 className="text-2xl font-bold mb-4 text-red-500">
               Error Loading Contests
@@ -302,13 +290,20 @@ function JoinContestContent() {
 
   return (
     <div className="min-h-screen bg-background">
-      <main className="container mx-auto px-4 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold mb-2">Join a Contest</h1>
-          <p className="text-xl text-muted-foreground">
-            Browse and join available football squares contests
-          </p>
+      <main className="container mx-auto px-4 py-5 sm:py-8">
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
+            Squares
+          </h1>
+          <Button
+            asChild
+            className="min-h-[44px] gap-1.5 rounded-xl font-semibold"
+          >
+            <Link href="/contest/create">
+              <Plus aria-hidden="true" />
+              Create contest
+            </Link>
+          </Button>
         </div>
 
         {/* Loading State */}
@@ -321,38 +316,49 @@ function JoinContestContent() {
 
         {!isLoading && contests.length > 0 && (
           <Tabs
-            className="space-y-6"
+            className="space-y-4"
             value={activeTab}
             onValueChange={value => {
               const nextParams = new URLSearchParams(searchParams);
               nextParams.set("tab", value);
-              router.replace(`${pathname}?${nextParams.toString()}`);
+              router.replace(`${pathname}?${nextParams.toString()}`, {
+                scroll: false,
+              });
             }}
           >
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <TabsList>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <TabsList
+                aria-label="Contest status"
+                className="grid h-auto grid-cols-4 rounded-xl [&_button]:min-h-[44px] [&_button]:rounded-lg [&_button]:px-1 [&_button]:text-xs sm:[&_button]:px-4 sm:[&_button]:text-sm"
+              >
                 <TabsTrigger value="all">
                   All ({filteredContests.length})
                 </TabsTrigger>
                 <TabsTrigger value="open">
                   Open ({openContests.length})
                 </TabsTrigger>
-                <TabsTrigger value="yours">Yours ({yoursCount})</TabsTrigger>
+                <TabsTrigger value="yours">
+                  Yours{account ? ` (${yoursCount})` : ""}
+                </TabsTrigger>
                 <TabsTrigger value="closed">
                   Closed ({closedContests.length})
                 </TabsTrigger>
               </TabsList>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span>Filter by game</span>
                 <Select
                   value={selectedGameId}
                   onValueChange={value => {
                     const nextParams = new URLSearchParams(searchParams);
                     nextParams.set("gameId", value);
-                    router.replace(`${pathname}?${nextParams.toString()}`);
+                    router.replace(`${pathname}?${nextParams.toString()}`, {
+                      scroll: false,
+                    });
                   }}
                 >
-                  <SelectTrigger className="w-[220px] bg-background">
+                  <SelectTrigger
+                    aria-label="Filter by game"
+                    className="min-h-[44px] w-full min-w-0 bg-background sm:w-[220px]"
+                  >
                     <SelectValue placeholder="All games" />
                   </SelectTrigger>
                   <SelectContent>
@@ -370,7 +376,7 @@ function JoinContestContent() {
               </div>
             </div>
 
-            {featuredContests.length > 0 && (
+            {activeTab === "all" && featuredContests.length > 0 && (
               <section className="rounded-xl border border-primary/20 bg-primary/5 p-6">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -413,7 +419,9 @@ function JoinContestContent() {
 
             <TabsContent className="space-y-4" value="yours">
               {!account?.address ? (
-                <EmptyState message="Connect your wallet to see contests you've joined." />
+                <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground">
+                  Log in above to see the grids you own boxes in.
+                </p>
               ) : isLoadingOwnedContests ? (
                 <LoadingSkeleton />
               ) : yoursContests.length === 0 ? (

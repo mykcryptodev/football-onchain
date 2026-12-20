@@ -14,9 +14,13 @@ import { Contest } from "./types";
 
 interface ContestHeaderProps {
   contest: Contest;
+  adminView?: boolean;
 }
 
-export function ContestHeader({ contest }: ContestHeaderProps) {
+export function ContestHeader({
+  contest,
+  adminView = false,
+}: ContestHeaderProps) {
   const { isInMiniApp } = useFarcasterContext();
 
   const handleShare = async () => {
@@ -70,36 +74,53 @@ export function ContestHeader({ contest }: ContestHeaderProps) {
   };
 
   return (
-    <div className="mb-8">
+    <div className="mb-4 sm:mb-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-        <div>
-          <h1 className="text-3xl font-bold">{contest.title}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <h1 className="text-2xl font-black tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
+            {contest.title}
+          </h1>
           <Badge variant={contest.boxesCanBeClaimed ? "default" : "secondary"}>
             {contest.boxesCanBeClaimed ? "Active" : "Closed"}
           </Badge>
-          <Button size="sm" variant="outline" onClick={handleShare}>
-            <Share2 className="h-4 w-4 mr-2" />
+        </div>
+        <div
+          className={
+            adminView
+              ? "grid shrink-0 grid-cols-2 gap-2"
+              : "grid shrink-0 grid-cols-3 gap-2"
+          }
+        >
+          <Button
+            className="h-11"
+            size="sm"
+            variant="outline"
+            onClick={handleShare}
+          >
+            <Share2 className="h-4 w-4" />
             Share
           </Button>
-          <Button asChild size="sm" variant="outline">
+          <Button asChild className="h-11" size="sm" variant="outline">
             <Link href={`/contest/${contest.id}/faq`}>
-              <CircleHelp className="h-4 w-4 mr-2" />
+              <CircleHelp className="h-4 w-4" />
               FAQ
             </Link>
           </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link href={`/contests/${contest.id}/admin`}>
-              <Cog className="h-4 w-4 mr-2" />
-              Admin
-            </Link>
-          </Button>
+          {!adminView && (
+            <Button asChild className="h-11" size="sm" variant="outline">
+              <Link href={`/contests/${contest.id}/admin`}>
+                <Cog className="h-4 w-4" />
+                Admin
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
       {contest.description && (
         <div className="mb-4">
-          <p className="text-lg text-muted-foreground">{contest.description}</p>
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere] sm:text-lg">
+            {contest.description}
+          </p>
         </div>
       )}
     </div>

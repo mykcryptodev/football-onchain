@@ -27,7 +27,7 @@ function ResumeDraft({ contest }: { contest: PickemContestListItem }) {
   )
     return null;
   return (
-    <div className="rounded-xl border border-primary/40 bg-primary/5 p-5 flex flex-wrap items-center justify-between gap-3">
+    <div className="rounded-xl border border-primary/40 bg-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
       <div>
         <p className="font-semibold">
           Week {contest.weekNumber} ·{" "}
@@ -39,7 +39,7 @@ function ResumeDraft({ contest }: { contest: PickemContestListItem }) {
             : "Your draft is saved on this device. It hasn’t been entered yet."}
         </p>
       </div>
-      <Button asChild>
+      <Button asChild className="min-h-11 w-full sm:w-auto">
         <Link href={`/pickem/${contest.id}`}>
           {draft?.pending ? "Check entry status" : "Continue picks"}
         </Link>
@@ -80,39 +80,54 @@ export function PickemHome() {
   return (
     <main>
       <section className="hero-field border-b">
-        <div className="mx-auto max-w-6xl px-4 py-8 md:py-12 space-y-6">
-          <div className="grid items-center gap-8 lg:grid-cols-2">
-            <div className="space-y-6">
+        <div className="mx-auto max-w-6xl px-4 py-5 sm:py-8 md:py-12 space-y-4 sm:space-y-6">
+          {contests.map(contest => (
+            <ResumeDraft key={contest.id} contest={contest} />
+          ))}
+          <div className="grid grid-cols-1 items-center gap-4 sm:gap-8 lg:grid-cols-2">
+            <div className="space-y-3 sm:space-y-6">
               <div>
                 <p className="font-mono text-xs uppercase tracking-widest text-primary">
                   NFL Pick’em
                 </p>
-                <h1 className="mt-3 text-4xl sm:text-5xl font-black tracking-tight">
+                <h1 className="mt-1 text-balance text-3xl sm:mt-3 sm:text-5xl font-black tracking-tight">
                   {hasEntries
                     ? "Your game day."
                     : "Pick the winners. Follow every game."}
                 </h1>
-                <p className="mt-3 text-muted-foreground">
+                <p className="mt-2 text-sm text-muted-foreground sm:mt-3 sm:text-base">
                   {hasEntries
                     ? "Your teams, your results, your place in the pool."
-                    : "Choose a weekly pool, pick each winner, and compete with friends."}
+                    : "Join a weekly pool and compete with friends."}
                 </p>
               </div>
-              <Button asChild variant="outline">
-                <Link href="/pickem">Find a contest</Link>
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {hasEntries && (
+                  <Button asChild className="min-h-11 flex-1 sm:flex-none">
+                    <a href="#my-picks">My picks</a>
+                  </Button>
+                )}
+                <Button
+                  asChild
+                  className="min-h-11 flex-1 sm:flex-none"
+                  variant="outline"
+                >
+                  <Link href="/pickem">Find a contest</Link>
+                </Button>
+              </div>
             </div>
             <FeaturedPickemHero
               contestId={featuredPickemContestOfWeekId ?? open[0]?.id}
             />
           </div>
-          {contests.map(contest => (
-            <ResumeDraft key={contest.id} contest={contest} />
-          ))}
           {account && owned.isError && (
             <div className="rounded-xl border p-4" role="alert">
               We couldn’t check your entries.{" "}
-              <Button variant="outline" onClick={() => owned.refetch()}>
+              <Button
+                className="min-h-11"
+                variant="outline"
+                onClick={() => owned.refetch()}
+              >
                 Try again
               </Button>
             </div>
@@ -120,7 +135,9 @@ export function PickemHome() {
           {account && owned.isLoading ? (
             <Skeleton className="h-40 w-full" />
           ) : hasEntries ? (
-            <MyPickems />
+            <div className="scroll-mt-24" id="my-picks">
+              <MyPickems />
+            </div>
           ) : null}
           {!hasEntries &&
             (isLoading ? (
@@ -128,7 +145,11 @@ export function PickemHome() {
             ) : error ? (
               <div role="alert">
                 Contests couldn’t load.{" "}
-                <Button variant="outline" onClick={refetch}>
+                <Button
+                  className="min-h-11"
+                  variant="outline"
+                  onClick={refetch}
+                >
                   Try again
                 </Button>
               </div>
@@ -144,7 +165,10 @@ export function PickemHome() {
             ) : (
               <p className="rounded-xl border p-6">
                 No pools are open right now.{" "}
-                <Link className="underline" href="/pickem?tab=my-pickems">
+                <Link
+                  className="inline-flex min-h-11 items-center underline underline-offset-4"
+                  href="/pickem?tab=my-pickems"
+                >
                   View your past picks
                 </Link>
               </p>
@@ -165,7 +189,11 @@ export function PickemHome() {
           <p className="my-3 text-muted-foreground">
             Create a weekly Pick’em pool and share the link with friends.
           </p>
-          <Button asChild variant="outline">
+          <Button
+            asChild
+            className="min-h-11 w-full sm:w-auto"
+            variant="outline"
+          >
             <Link href="/pickem?tab=create">Create a contest</Link>
           </Button>
         </div>

@@ -473,6 +473,16 @@ export default function PickemContestClient({
   const orderedGames = [...games].sort(
     (a, b) => new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime(),
   );
+  const nextGame = orderedGames.find(
+    game => picks[game.gameId] !== 0 && picks[game.gameId] !== 1,
+  );
+  const mobileTarget = allPicksMade
+    ? "#review-picks"
+    : pickMode === "swipe"
+      ? "#swipe-deck"
+      : nextGame
+        ? `#game-${nextGame.gameId}`
+        : null;
   // The contract leaves tiebreakerGameId at 0 until the oracle reports, so fall
   // back to the latest kickoff — the same game the oracle picks (lib/oracle/espn.ts).
   const lastGame =
@@ -608,7 +618,10 @@ export default function PickemContestClient({
         <div className="flex items-center gap-4 px-2">
           <div>
             <h1 className="text-3xl font-bold">
-              {SEASON_TYPE_LABELS[contest.seasonType]} Week {contest.weekNumber}
+              {SEASON_TYPE_LABELS[contest.seasonType]}{" "}
+              <span className="whitespace-nowrap">
+                Week {contest.weekNumber}
+              </span>
             </h1>
             <p className="text-muted-foreground">
               {contest.year} Season • Contest #{contest.id}
@@ -626,7 +639,7 @@ export default function PickemContestClient({
           totalEntries={contest.totalEntries}
           totalPrizePool={contest.totalPrizePool}
           footer={
-            <Button asChild className="h-auto p-0" variant="link">
+            <Button asChild className="min-h-11 p-0" variant="link">
               <a
                 href="#leaderboard-and-picks"
                 onClick={event => {
@@ -700,8 +713,8 @@ export default function PickemContestClient({
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] items-start gap-6">
           {/* Games List */}
           {!isSubmissionClosed && showEntryForm && !pending && (
-            <Card>
-              <CardHeader>
+            <Card className="min-w-0 overflow-x-clip max-sm:py-4">
+              <CardHeader className="max-sm:px-3">
                 <div className="flex justify-between items-center">
                   <CardTitle>1. Pick the winners</CardTitle>
                   <Badge variant={allPicksMade ? "default" : "secondary"}>
@@ -717,7 +730,7 @@ export default function PickemContestClient({
                     <button
                       key={mode}
                       aria-checked={pickMode === mode}
-                      className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${pickMode === mode ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                      className={`min-h-11 rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${pickMode === mode ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
                       role="radio"
                       type="button"
                       onClick={() => changePickMode(mode)}
@@ -749,7 +762,7 @@ export default function PickemContestClient({
                       }
                     />
                     <Button
-                      className="self-start"
+                      className="min-h-11 self-start max-sm:px-1"
                       size="sm"
                       variant="ghost"
                       disabled={
@@ -766,7 +779,7 @@ export default function PickemContestClient({
                   </>
                 )}
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-4 max-sm:px-3">
                 {gamesLoading && (
                   <>
                     <Skeleton className="h-28 w-full" />
@@ -818,14 +831,14 @@ export default function PickemContestClient({
                       )}
                       <fieldset
                         key={game.gameId}
-                        className="scroll-mt-40 rounded-xl border p-3 sm:p-4"
+                        className="min-w-0 scroll-mt-40 rounded-xl border p-2 sm:p-4"
                         disabled={submitting || !draftReady}
                         id={`game-${game.gameId}`}
                       >
                         <legend className="px-2 text-xs text-muted-foreground">
                           {formatKickoffTime(game.kickoff)}
                         </legend>
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-2 gap-2 sm:gap-3">
                           {([0, 1] as const).map(side => {
                             const home = side === 1;
                             const team = home ? game.homeTeam : game.awayTeam;
@@ -836,12 +849,12 @@ export default function PickemContestClient({
                             return (
                               <label
                                 key={side}
-                                className={`relative flex min-w-0 min-h-24 cursor-pointer items-center gap-2 rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${picks[game.gameId] === side ? "border-primary bg-primary/10" : "hover:bg-accent/30"}`}
+                                className={`relative flex min-w-0 min-h-24 cursor-pointer items-center gap-2 rounded-xl border p-2 sm:p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${picks[game.gameId] === side ? "border-primary bg-primary/10 ring-1 ring-primary" : "hover:bg-accent/30"}`}
                               >
                                 <input
                                   aria-label={`Pick ${team}`}
                                   checked={picks[game.gameId] === side}
-                                  className="size-4 shrink-0 accent-primary"
+                                  className="size-4 shrink-0 accent-primary max-sm:absolute max-sm:right-2 max-sm:top-3"
                                   name={`winner-${game.gameId}`}
                                   type="radio"
                                   value={side}
@@ -851,7 +864,7 @@ export default function PickemContestClient({
                                   }}
                                 />
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-1.5 max-sm:pr-5">
                                     {logo && (
                                       <img
                                         alt=""
@@ -860,7 +873,7 @@ export default function PickemContestClient({
                                       />
                                     )}
                                     <span
-                                      className="min-w-0 truncate text-sm font-semibold"
+                                      className="min-w-0 break-words text-base font-bold"
                                       title={team}
                                     >
                                       {teamLabel || team}
@@ -890,34 +903,54 @@ export default function PickemContestClient({
           {/* Submission Panel */}
           {!isSubmissionClosed && showEntryForm && !pending && (
             <Card
-              className="scroll-mt-40 lg:sticky lg:top-24"
+              className="min-w-0 scroll-mt-40 lg:sticky lg:top-24"
               id="review-picks"
             >
               <CardHeader>
                 <CardTitle>2. Review &amp; enter</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-4">
-                <details open className="rounded-lg border p-3">
-                  <summary className="cursor-pointer font-semibold">
+              <CardContent className="space-y-4 max-sm:px-3">
+                <details open className="rounded-lg border px-3">
+                  <summary className="min-h-11 cursor-pointer py-3 font-semibold">
                     Your selected teams
                   </summary>
-                  <ul className="mt-3 space-y-2 text-sm">
+                  <ul className="divide-y border-t text-sm">
                     {orderedGames.map(game => (
                       <li key={game.gameId}>
                         <a
-                          className="flex justify-between gap-2 underline underline-offset-4"
+                          className="flex min-h-11 items-center justify-between gap-2 hover:bg-muted"
                           href={`#game-${game.gameId}`}
+                          onClick={event => {
+                            event.preventDefault();
+                            // Matchup anchors only exist in list mode.
+                            if (pickMode === "swipe") changePickMode("list");
+                            requestAnimationFrame(() => {
+                              const target = document.getElementById(
+                                `game-${game.gameId}`,
+                              );
+                              target?.scrollIntoView({ block: "start" });
+                              (
+                                target?.querySelector<HTMLInputElement>(
+                                  "input:checked",
+                                ) ?? target?.querySelector("input")
+                              )?.focus({ preventScroll: true });
+                            });
+                          }}
                         >
                           <span>
                             {game.awayAbbreviation || game.awayTeam} @{" "}
                             {game.homeAbbreviation || game.homeTeam}
                           </span>
-                          <span className="font-semibold">
+                          <span className="flex items-center gap-1 font-semibold">
                             {picks[game.gameId] === 0
                               ? game.awayAbbreviation || game.awayTeam
                               : picks[game.gameId] === 1
                                 ? game.homeAbbreviation || game.homeTeam
                                 : "Choose a team"}
+                            <ArrowRight
+                              aria-hidden
+                              className="size-4 text-muted-foreground"
+                            />
                           </span>
                         </a>
                       </li>
@@ -943,8 +976,10 @@ export default function PickemContestClient({
                   <Label htmlFor="tiebreaker">Tiebreaker: Total Points</Label>
                   <Input
                     aria-describedby="tiebreaker-help"
+                    className="h-12 scroll-mt-40 text-base"
                     disabled={submitting || !draftReady}
                     id="tiebreaker"
+                    inputMode="numeric"
                     min="0"
                     placeholder="e.g., 45"
                     step="1"
@@ -1239,36 +1274,59 @@ export default function PickemContestClient({
         </details>
       </div>
 
-      {!isSubmissionClosed && showEntryForm && !pending && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-4 py-3 backdrop-blur lg:hidden">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-            <span aria-live="polite" className="text-sm font-medium">
-              {getPickedCount()} / {contest.gameIds.length} picked
-            </span>
-            <Button asChild>
-              <a
-                href={
-                  allPicksMade
-                    ? "#review-picks"
-                    : `#game-${orderedGames.find(game => picks[game.gameId] !== 0 && picks[game.gameId] !== 1)?.gameId}`
-                }
-                onClick={event => {
-                  // Scroll within this page without relying on a wallet webview's
-                  // fragment navigation. Keep href as the native/no-JS fallback.
-                  const target = document.getElementById(
-                    event.currentTarget.hash.slice(1),
-                  );
-                  if (!target) return;
-                  event.preventDefault();
-                  target.scrollIntoView({ block: "start" });
-                }}
-              >
-                {allPicksMade ? "Review & enter" : "Next unpicked game"}
-              </a>
-            </Button>
+      {!isSubmissionClosed &&
+        showEntryForm &&
+        !pending &&
+        draftReady &&
+        !gamesLoading &&
+        mobileTarget && (
+          <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
+            <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span
+                  aria-live="polite"
+                  className="block text-sm font-semibold tabular-nums"
+                >
+                  {getPickedCount()} / {contest.gameIds.length} picked
+                </span>
+                <Progress
+                  aria-label="Draft progress"
+                  className="h-1.5"
+                  value={
+                    contest.gameIds.length
+                      ? (getPickedCount() / contest.gameIds.length) * 100
+                      : 0
+                  }
+                />
+              </div>
+              <Button asChild className="h-12">
+                <a
+                  href={mobileTarget}
+                  onClick={event => {
+                    // Scroll within this page without relying on a wallet webview's
+                    // fragment navigation. Keep href as the native/no-JS fallback.
+                    const target = document.getElementById(
+                      event.currentTarget.hash.slice(1),
+                    );
+                    if (!target) return;
+                    event.preventDefault();
+                    target.scrollIntoView({
+                      block:
+                        mobileTarget === "#swipe-deck" ? "center" : "start",
+                    });
+                  }}
+                >
+                  {allPicksMade
+                    ? "Review & enter"
+                    : pickMode === "swipe"
+                      ? "Back to deck"
+                      : "Next unpicked game"}
+                  <ArrowRight aria-hidden className="size-4" />
+                </a>
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       <Dialog open={shareModalOpen} onOpenChange={handleShareModalChange}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">

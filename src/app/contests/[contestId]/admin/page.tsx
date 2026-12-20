@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 import { toast } from "sonner";
+import { getContract } from "thirdweb";
+import { useReadContract } from "thirdweb/react";
 
 import {
   ContestActions,
@@ -10,11 +13,14 @@ import {
   ContestStats,
 } from "@/components/contest";
 import { Button } from "@/components/ui/button";
+import { chain, contests } from "@/constants";
+import { typedContestsAbi } from "@/constants/abis/contests";
 import { useContestData } from "@/hooks/useContestData";
 import { useFetchGameData } from "@/hooks/useFetchGameData";
 import { useFetchScoreChanges } from "@/hooks/useFetchScoreChanges";
 import { useProcessPayouts } from "@/hooks/useProcessPayouts";
 import { useRandomNumbers } from "@/hooks/useRandomNumbers";
+import { client } from "@/providers/Thirdweb";
 
 export default function ContestAdminPage() {
   const params = useParams();
@@ -22,6 +28,7 @@ export default function ContestAdminPage() {
 
   const {
     contest,
+
     isLoading: loading,
     isRefreshing,
     refreshContestData,
@@ -44,99 +51,96 @@ export default function ContestAdminPage() {
     isLoading: isFetchingScoreChanges,
   } = useFetchScoreChanges();
 
-  const handleProcessPayouts = async () => {
-    if (!contest) {
-      console.warn("No contest data available");
-      return;
-    }
+  // The scoreboard maps both overtime and final to 4. Only the oracle
+  // knows which payouts can actually be submitted.
+  const { data: scores, refetch: refreshOracle } = useReadContract({
+    contract: getContract({
+      client,
+      chain,
+      address: contests[chain.id],
+      abi: typedContestsAbi,
+    }),
+    method: "getGameScores",
+    params: [BigInt(contest?.gameId ?? 0)],
+    queryOptions: {
+      enabled: !!contest?.randomValuesSet,
+      refetchInterval: 15000,
+    },
+  });
+  const [pending, setPending] = useState<
+    "scores" | "changes" | "payout" | "refresh" | null
+  >(null);
+  const fail = (error: Error) => {
+    setPending(null);
+    toast.error(error.message || "Request failed. Please try again.", {
+      id: "contest-admin",
+    });
+  };
 
+  const handleProcessPayouts = async () => {
+    if (!contest || pending) return;
+    setPending("payout");
     try {
       await processPayouts(
         contest.id,
         async () => {
-          toast.success("Payouts processed successfully!");
+          setPending(null);
+          toast.success("Payout transaction confirmed.", {
+            id: "contest-admin",
+          });
         },
-        error => {
-          console.error("Failed to process payouts:", error);
-          toast.error("Failed to process payouts. Please try again.");
-        },
+        fail,
       );
     } catch (error) {
-      console.error("Failed to process payouts:", error);
-      toast.error("Failed to process payouts. Please try again.");
+      fail(error as Error);
     }
   };
 
-  const handleSyncScoresOnchain = async () => {
-    if (!contest) {
-      console.warn("No contest data available");
-      return;
-    }
-
+  const updateScores = async (kind: "scores" | "changes") => {
+    if (!contest || pending) return;
+    setPending(kind);
+    const requested = () => {
+      setPending(null);
+      toast.success(
+        "Request submitted. Allow a few minutes for scores to update.",
+        { id: "contest-admin" },
+      );
+    };
     try {
-      await handleFetchGameData(
-        contest.gameId,
-        "quarter-scores",
-        async () => {
-          toast.success(
-            "Scores sync initiated successfully! This may take a few minutes to complete.",
-          );
-        },
-        error => {
-          console.error("Failed to sync scores onchain:", error);
-          toast.error(
-            error.message || "Failed to sync scores onchain. Please try again.",
-          );
-        },
-      );
+      if (kind === "scores")
+        await handleFetchGameData(
+          contest.gameId,
+          "quarter-scores",
+          requested,
+          fail,
+        );
+      else await fetchScoreChanges(contest.gameId, requested, fail);
     } catch (error) {
-      console.error("Failed to sync scores onchain:", error);
-      toast.error(
-        (error as Error).message ||
-          "Failed to sync scores onchain. Please try again.",
-      );
+      fail(error as Error);
     }
   };
 
-  const handleFetchScoreChangesOnchain = async () => {
-    if (!contest) {
-      console.warn("No contest data available");
-      return;
-    }
-
+  const refresh = async () => {
+    if (pending) return;
+    setPending("refresh");
     try {
-      await fetchScoreChanges(
-        contest.gameId,
-        async () => {
-          toast.success(
-            "Score changes fetch initiated successfully! This may take a few minutes to complete.",
-          );
-        },
-        error => {
-          console.error("Failed to fetch score changes:", error);
-          toast.error(
-            error.message ||
-              "Failed to fetch score changes. Please try again.",
-          );
-        },
-      );
-    } catch (error) {
-      console.error("Failed to fetch score changes:", error);
-      toast.error(
-        (error as Error).message ||
-          "Failed to fetch score changes. Please try again.",
-      );
-    }
-  };
+      await Promise.all([
+        refreshContestData(),
+        refreshGameScores(),
+        contest?.randomValuesSet && refreshOracle(),
+      ]);
+      setPending(null);
 
-  const handleViewTransactionHistory = () => {
-    console.log("Viewing transaction history for contest:", contestId);
+      toast.info("Refresh finished.", { id: "contest-admin" });
+    } catch (error) {
+      fail(error as Error);
+    }
   };
 
   if (loading) {
     return (
       <div className="min-h-screen bg-background">
-        <main className="container mx-auto px-4 py-8">
+        <main className="mx-auto max-w-4xl px-4 py-5 sm:py-8">
           <div className="flex items-center justify-center h-64">
             <div className="text-center">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
@@ -151,7 +155,7 @@ export default function ContestAdminPage() {
   if (!contest) {
     return (
       <div className="min-h-screen bg-background">
-        <main className="container mx-auto px-4 py-8">
+        <main className="mx-auto max-w-4xl px-4 py-5 sm:py-8">
           <div className="text-center">
             <h1 className="text-2xl font-bold mb-4">Contest Not Found</h1>
             <p className="text-muted-foreground">
@@ -165,36 +169,49 @@ export default function ContestAdminPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <main className="container mx-auto px-4 py-8">
-        <div className="mb-4">
-          <Button asChild size="sm" variant="outline">
+      <main className="mx-auto max-w-4xl px-4 py-5 sm:py-8">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <Button asChild className="h-11" size="sm" variant="outline">
             <Link href={`/contest/${contestId}`}>Back to contest</Link>
           </Button>
+          <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            Contest admin
+          </span>
         </div>
 
-        <ContestHeader contest={contest} />
-        <ContestStats contest={contest} />
+        <ContestHeader adminView contest={contest} />
 
-        <div className="max-w-xl">
+        <div className="mx-auto mb-6 max-w-xl">
           <ContestActions
             contest={contest}
-            isFetchingScoreChanges={isFetchingScoreChanges}
-            isProcessingPayouts={isProcessingPayouts}
-            isRefreshingContestData={isRefreshing}
-            isRefreshingGameScores={isRefreshing}
+            gameScore={scores}
+            isProcessingPayouts={isProcessingPayouts || pending === "payout"}
+            isRefreshingContestData={isRefreshing || pending === "refresh"}
             isRequestingRandomNumbers={isRequestingRandomNumbers}
-            isSyncingScoresOnchain={isSyncingScoresOnchain}
-            onFetchScoreChanges={handleFetchScoreChangesOnchain}
+            isFetchingScoreChanges={
+              isFetchingScoreChanges || pending === "changes"
+            }
+            isSyncingScoresOnchain={
+              isSyncingScoresOnchain || pending === "scores"
+            }
+            onFetchScoreChanges={() => updateScores("changes")}
             onProcessPayouts={handleProcessPayouts}
-            onRefreshContestData={refreshContestData}
-            onRefreshGameScores={refreshGameScores}
-            onSyncScoresOnchain={handleSyncScoresOnchain}
-            onViewTransactionHistory={handleViewTransactionHistory}
+            onRefreshContestData={refresh}
+            onSyncScoresOnchain={() => updateScores("scores")}
             onRequestRandomNumbers={() =>
               handleRequestRandomNumbers(parseInt(contestId))
+                .then(() => {
+                  toast.success(
+                    "Request confirmed. Waiting for random numbers.",
+                    { id: "contest-admin" },
+                  );
+                  void refreshContestData();
+                })
+                .catch(fail)
             }
           />
         </div>
+        <ContestStats contest={contest} />
       </main>
     </div>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { Bot, Grid3X3, ListChecks, Trophy } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -23,12 +24,19 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
     {
       href: "/pickem",
       label: "Pick’em",
+      icon: Trophy,
       active: pathname.startsWith("/pickem") && !isMyPicks,
     },
-    { href: "/pickem?tab=my-pickems", label: "My picks", active: isMyPicks },
+    {
+      href: "/pickem?tab=my-pickems",
+      label: "My picks",
+      icon: ListChecks,
+      active: isMyPicks,
+    },
     {
       href: "/join",
       label: "Squares",
+      icon: Grid3X3,
       active:
         pathname === "/join" ||
         pathname.startsWith("/contest/") ||
@@ -37,6 +45,7 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
     {
       href: "/bankr-skill",
       label: "Bankr skill",
+      icon: Bot,
       active: pathname === "/bankr-skill",
     },
   ];
@@ -44,7 +53,7 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
     <div
       className={
         mobile
-          ? "grid grid-cols-4 border-t px-4 md:hidden"
+          ? "grid grid-cols-4 gap-1 px-2 pb-2 md:hidden"
           : "hidden items-center gap-1 md:flex"
       }
     >
@@ -55,10 +64,11 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
           href={link.href}
           className={
             mobile
-              ? "border-b-2 border-transparent py-3 text-center text-sm font-semibold text-muted-foreground hover:bg-secondary aria-[current=page]:border-primary aria-[current=page]:bg-secondary aria-[current=page]:text-primary"
+              ? "flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl text-[12px] font-semibold text-muted-foreground transition-colors active:bg-secondary aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary"
               : "rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-card hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-primary"
           }
         >
+          {mobile && <link.icon aria-hidden="true" className="size-[18px]" />}
           {link.label}
         </Link>
       ))}
@@ -66,7 +76,7 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
   );
 }
 
-export function Navigation() {
+export function WalletButton({ checkout = false }: { checkout?: boolean }) {
   const { resolvedTheme } = useTheme();
   const { tokenAddress } = useDisplayToken();
 
@@ -83,12 +93,51 @@ export function Navigation() {
   ];
 
   return (
-    <nav className="sticky top-0 z-40 border-b bg-background/82 backdrop-blur-xl supports-[backdrop-filter]:bg-background/72">
-      <div className="mx-auto flex h-[4.5rem] max-w-[1400px] items-center justify-between px-4 md:px-8">
+    <ConnectButton
+      autoConnect={checkout ? false : undefined}
+      chain={chain}
+      client={client}
+      wallets={wallets}
+      appMetadata={{
+        name: appName,
+        description: appDescription,
+        logoUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "https://bankrball.com"}/icon.png`,
+      }}
+      connectButton={{
+        label: checkout ? "Log in to claim" : "Log in",
+        className: "!h-[44px] !min-w-0 !rounded-xl !px-5 !font-semibold",
+      }}
+      connectModal={{
+        title: `Log in to ${appName}`,
+        showThirdwebBranding: false,
+      }}
+      detailsButton={{
+        className: "!h-10 !border-0 !bg-transparent !p-0 !shadow-none",
+        displayBalanceToken: {
+          [chain.id]: tokenAddress || usdc[chain.id],
+        },
+      }}
+      theme={
+        resolvedTheme === "dark"
+          ? darkTheme({
+              colors: { connectedButtonBg: "var(--background)" },
+            })
+          : lightTheme({
+              colors: { connectedButtonBg: "var(--background)" },
+            })
+      }
+    />
+  );
+}
+
+export function Navigation() {
+  return (
+    <nav className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/90">
+      <div className="mx-auto flex h-16 md:h-[4.5rem] max-w-[1400px] items-center justify-between px-4 md:px-8">
         <div className="flex min-w-0 items-center gap-8 lg:gap-12">
           <Link className="group flex min-w-0 items-center gap-2.5" href="/">
             <Image
-              alt={appName}
+              alt=""
               className="size-9 shrink-0 transition-transform group-hover:-rotate-3"
               height={36}
               src="/icon.png"
@@ -105,39 +154,7 @@ export function Navigation() {
         </div>
 
         <div className="flex items-center gap-2">
-          <ConnectButton
-            chain={chain}
-            client={client}
-            wallets={wallets}
-            appMetadata={{
-              name: appName,
-              description: appDescription,
-              logoUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "https://bankrball.com"}/icon.png`,
-            }}
-            connectButton={{
-              label: "Login",
-              className: "!h-10 !rounded-xl !px-4 !font-semibold",
-            }}
-            connectModal={{
-              title: `Login to ${appName}`,
-              showThirdwebBranding: false,
-            }}
-            detailsButton={{
-              className: "!h-10 !border-0 !bg-transparent !p-0 !shadow-none",
-              displayBalanceToken: {
-                [chain.id]: tokenAddress || usdc[chain.id],
-              },
-            }}
-            theme={
-              resolvedTheme === "dark"
-                ? darkTheme({
-                    colors: { connectedButtonBg: "var(--background)" },
-                  })
-                : lightTheme({
-                    colors: { connectedButtonBg: "var(--background)" },
-                  })
-            }
-          />
+          <WalletButton />
           <ModeToggle />
         </div>
       </div>

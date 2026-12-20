@@ -13,8 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { chain, usdc } from "@/constants";
+import { chain } from "@/constants";
 import { type Token, useTokens } from "@/hooks/useTokens";
 import { resolveTokenIcon } from "@/lib/utils";
 import { client } from "@/providers/Thirdweb";
@@ -69,19 +68,6 @@ export function TokenPicker({
     }
   }, [debouncedQuery, open, updateSearchQuery, fetchTokens]);
 
-  // Set default currency to USDC when tokens are loaded
-  useEffect(() => {
-    if (tokens.length > 0 && !selectedTokenAddress) {
-      const usdcToken = tokens.find(
-        token => token.address.toLowerCase() === usdc[chain.id].toLowerCase(),
-      );
-      if (usdcToken) {
-        onTokenSelect(usdcToken);
-        onOpenChange(false);
-      }
-    }
-  }, [tokens, selectedTokenAddress, onTokenSelect, onOpenChange]);
-
   const handleTokenSelect = useCallback(
     (token: Token) => {
       onTokenSelect(token);
@@ -95,16 +81,16 @@ export function TokenPicker({
       const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
       const isNearBottom = scrollTop + clientHeight >= scrollHeight - 50;
 
-      if (isNearBottom && hasMore && !loadingMore) {
+      if (!loading && isNearBottom && hasMore && !loadingMore) {
         loadMoreTokens();
       }
     },
-    [hasMore, loadingMore, loadMoreTokens],
+    [loading, hasMore, loadingMore, loadMoreTokens],
   );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Select Token</DialogTitle>
           <DialogDescription>
@@ -117,14 +103,15 @@ export function TokenPicker({
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="pl-10"
+              className="h-11 pl-10 pr-10"
               placeholder="Search tokens..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
             />
             {searchQuery && (
               <Button
-                className="absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2 p-0"
+                aria-label="Clear search"
+                className="absolute right-1 top-1/2 h-9 w-9 -translate-y-1/2 p-0"
                 size="sm"
                 variant="ghost"
                 onClick={() => setSearchQuery("")}
@@ -135,7 +122,10 @@ export function TokenPicker({
           </div>
 
           {/* Token List */}
-          <ScrollArea className="h-96" onScrollCapture={handleScroll}>
+          <div
+            className="h-[min(48dvh,24rem)] overflow-y-auto overscroll-contain"
+            onScroll={handleScroll}
+          >
             <div className="space-y-1">
               {loading && tokens.length === 0 ? (
                 <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
@@ -166,7 +156,7 @@ export function TokenPicker({
                           }
                         />
                         <div className="flex flex-col items-start text-left min-w-0 flex-1">
-                          <span className="font-medium text-sm">
+                          <span className="font-medium text-sm w-full truncate">
                             {token.symbol}
                           </span>
                           <span className="text-xs text-muted-foreground truncate w-full">
@@ -188,7 +178,7 @@ export function TokenPicker({
               )}
 
               {/* Load More Button */}
-              {hasMore && !loadingMore && (
+              {!loading && hasMore && !loadingMore && (
                 <div className="flex items-center justify-center p-2">
                   <Button
                     className="w-full"
@@ -213,7 +203,7 @@ export function TokenPicker({
                 </div>
               )}
             </div>
-          </ScrollArea>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

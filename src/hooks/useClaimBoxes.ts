@@ -41,12 +41,11 @@ interface ContestData {
  * For ETH payments, always uses single transaction regardless of wallet capabilities.
  */
 export function useClaimBoxes() {
-  const [isLoading, setIsLoading] = useState(false);
+  const [claimStep, setClaimStep] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const account = useActiveAccount();
   const queryClient = useQueryClient();
-  const { mutate: sendTransaction, mutateAsync: sendTransactionAsync } =
-    useSendAndConfirmTransaction();
+  const { mutateAsync: sendTransactionAsync } = useSendAndConfirmTransaction();
   const { mutateAsync: sendCallsAsync } = useSendAndConfirmCalls();
   // Capabilities for Base only; a multi-chain map would always look truthy.
   const { data: capabilities, isLoading: capabilitiesLoading } =
@@ -81,7 +80,7 @@ export function useClaimBoxes() {
     const tokenIds = boxNumbers.map(boxNumber => boxNumber + contestId * 100);
 
     try {
-      setIsLoading(true);
+      setClaimStep("Checking…");
       setError(null);
 
       // Use the connected account address if no player address is provided
@@ -112,20 +111,11 @@ export function useClaimBoxes() {
         });
 
         if (isNative) {
-          const result = sendTransaction(claimTx, {
-            onSuccess: async () => {
-              // Invalidate both Redis and React Query caches
-              await invalidateContestCaches(contestId.toString(), queryClient);
-              onSuccess?.();
-            },
-            onError: error => {
-              console.error("Error claiming boxes with ETH:", error);
-              setError(error as Error);
-              onError?.(error as Error);
-            },
-          });
-
-          return result;
+          setClaimStep("Claiming…");
+          await sendTransactionAsync(claimTx);
+          await invalidateContestCaches(contestId.toString(), queryClient);
+          onSuccess?.();
+          return;
         }
 
         // ERC-20: approve + claim. Skip the approval when the allowance already
@@ -150,6 +140,7 @@ export function useClaimBoxes() {
 
         try {
           if (allowance >= totalCost) {
+            setClaimStep("Claiming…");
             await sendTransactionAsync(claimTx);
             await done();
             return;
@@ -170,6 +161,7 @@ export function useClaimBoxes() {
                 chain,
                 client,
               };
+              setClaimStep("Claiming…");
               await sendCallsAsync({
                 calls: [approvalTx, claimCall],
                 atomicRequired: true,
@@ -186,7 +178,9 @@ export function useClaimBoxes() {
             }
           }
 
+          setClaimStep("1/2 · Approve");
           await sendTransactionAsync(approvalTx);
+          setClaimStep("2/2 · Claim");
           await sendTransactionAsync(claimTx);
           await done();
           return;
@@ -202,13 +196,14 @@ export function useClaimBoxes() {
       setError(err as Error);
       throw err;
     } finally {
-      setIsLoading(false);
+      setClaimStep(null);
     }
   };
 
   return {
     handleClaimBoxes,
-    isLoading,
+    claimStep,
+    isLoading: claimStep !== null,
     error,
     walletCapabilities: capabilities,
     capabilitiesLoading,
