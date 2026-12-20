@@ -214,7 +214,7 @@ export default function ContestPage() {
     <div className="min-h-screen bg-background">
       <main className="container mx-auto px-4 py-8">
         {/* Header */}
-        <ContestHeader contest={contest} />
+        <ContestHeader contest={contest} gameStatus={gameScore?.gameStatus} />
 
         {/* Stats */}
         <ContestStats contest={contest} />

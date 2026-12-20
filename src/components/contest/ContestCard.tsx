@@ -16,9 +16,10 @@ import { client } from "@/providers/Thirdweb";
 
 interface ContestCardProps {
   contest: ContestListItem;
+  gameStatus?: string;
 }
 
-export function ContestCard({ contest }: ContestCardProps) {
+export function ContestCard({ contest, gameStatus }: ContestCardProps) {
   const { formattedValue: boxCostFormatted } = useFormattedCurrency({
     amount: BigInt(contest.boxCost.amount),
     currencyAddress: contest.boxCost.currency,
@@ -39,6 +40,11 @@ export function ContestCard({ contest }: ContestCardProps) {
       <CardHeader className="grid-cols-1 px-4">
         <div className="flex justify-between items-start gap-2">
           <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {gameStatus && (
+              <p className="mb-1 text-xs font-semibold text-primary">
+                {gameStatus}
+              </p>
+            )}
             <CardTitle className="text-xl mb-2">{contest.title}</CardTitle>
             {contest.description && (
               <p className="text-sm text-muted-foreground line-clamp-2">
@@ -87,7 +93,7 @@ export function ContestCard({ contest }: ContestCardProps) {
           <Badge
             variant={isOpen ? "default" : isFull ? "secondary" : "outline"}
           >
-            {isOpen ? `${spotsRemaining} left` : isFull ? "Full" : "Closed"}
+            {isOpen ? `${spotsRemaining} left` : isFull ? "Full" : "Locked"}
           </Badge>
         </div>
       </CardHeader>

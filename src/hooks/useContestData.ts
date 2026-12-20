@@ -165,7 +165,7 @@ export function useContestData(contestId: string): UseContestDataReturn {
         return 5 * 1000;
       }
 
-      if (data.qComplete >= 4) {
+      if (data.gameStatus === "Final") {
         return false;
       }
 

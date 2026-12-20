@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { squaresStatus } from "@/lib/squares-status";
+
 const ESPN_BASE_URL =
   "https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary";
 
@@ -129,6 +131,7 @@ export async function GET(
     // Format the game score data
     const formattedGameScore = {
       id: parseInt(gameId),
+      gameStatus: squaresStatus(data.header.competitions[0].status),
       homeQ1LastDigit,
       homeQ2LastDigit,
       homeQ3LastDigit,
@@ -139,8 +142,10 @@ export async function GET(
       awayFLastDigit,
       qComplete: qComplete === 100 ? 4 : qComplete, // Convert 100 to 4 for final
       requestInProgress: false, // Always false since we're fetching directly
-      homeTeamName: homeTeam.team?.displayName || homeTeam.team?.name || "Home Team",
-      awayTeamName: awayTeam.team?.displayName || awayTeam.team?.name || "Away Team",
+      homeTeamName:
+        homeTeam.team?.displayName || homeTeam.team?.name || "Home Team",
+      awayTeamName:
+        awayTeam.team?.displayName || awayTeam.team?.name || "Away Team",
       homeTeamAbbreviation: homeTeam.team?.abbreviation,
       awayTeamAbbreviation: awayTeam.team?.abbreviation,
       homeTeamColor: getTeamColor(homeTeam),
