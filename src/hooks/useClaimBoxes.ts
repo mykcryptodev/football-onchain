@@ -7,7 +7,7 @@ import {
   readContract,
   ZERO_ADDRESS,
 } from "thirdweb";
-import { approve } from "thirdweb/extensions/erc20";
+import { allowance as allowanceOf, approve } from "thirdweb/extensions/erc20";
 import {
   useActiveAccount,
   useCapabilities,
@@ -19,6 +19,7 @@ import { chain, contests } from "@/constants";
 import { typedContestsAbi as contestsAbi } from "@/constants/abis/contests";
 import { claimValue } from "@/lib/box-claim";
 import { invalidateContestCaches } from "@/lib/cache-utils";
+import { isUserRejection, supportsAtomicBatch } from "@/lib/wallet-batching";
 import { client } from "@/providers/Thirdweb";
 
 interface ContestData {
@@ -31,9 +32,11 @@ interface ContestData {
 /**
  * Hook for claiming boxes in contests.
  *
- * Automatically detects wallet capabilities using EIP-5792:
- * - If wallet supports batching: Uses atomic approval + claim transaction
- * - If wallet doesn't support batching: Uses sequential approval then claim transactions
+ * ERC-20 contests:
+ * - allowance already covers the cost: one claim transaction
+ * - wallet supports atomic EIP-5792 batching on Base: approve + claim in one call
+ * - otherwise (or if the batch fails for a reason other than the user declining):
+ *   approve, wait for confirmation, then claim
  *
  * For ETH payments, always uses single transaction regardless of wallet capabilities.
  */
@@ -42,10 +45,12 @@ export function useClaimBoxes() {
   const [error, setError] = useState<Error | null>(null);
   const account = useActiveAccount();
   const queryClient = useQueryClient();
-  const { mutate: sendTransaction } = useSendAndConfirmTransaction();
-  const { mutate: sendCalls } = useSendAndConfirmCalls();
+  const { mutate: sendTransaction, mutateAsync: sendTransactionAsync } =
+    useSendAndConfirmTransaction();
+  const { mutateAsync: sendCallsAsync } = useSendAndConfirmCalls();
+  // Capabilities for Base only; a multi-chain map would always look truthy.
   const { data: capabilities, isLoading: capabilitiesLoading } =
-    useCapabilities();
+    useCapabilities({ chainId: chain.id });
 
   const contestsContract = getContract({
     client,
@@ -123,154 +128,73 @@ export function useClaimBoxes() {
           return result;
         }
 
-        // For ERC-20 tokens, check wallet capabilities for batching support
-
-        // Create ERC-20 contract instance using thirdweb extension
+        // ERC-20: approve + claim. Skip the approval when the allowance already
+        // covers the cost; batch both in one EIP-5792 call when the wallet can
+        // do it atomically on Base; otherwise approve, wait, then claim.
         const tokenContract = getContract({
           client,
           address: contestData.boxCost.currency,
           chain,
         });
 
-        // Only support batching if capabilities exist AND have no error message
-        const supportsBatching =
-          !capabilitiesLoading && capabilities && !capabilities.message;
+        const done = async () => {
+          await invalidateContestCaches(contestId.toString(), queryClient);
+          onSuccess?.();
+        };
 
-        if (supportsBatching) {
-          // Prepare approval transaction using thirdweb's ERC-20 extension
-          const approvalTx = approve({
-            contract: tokenContract,
-            spender: contestsContract.address,
-            amountWei: totalCost,
-          });
+        const allowance = await allowanceOf({
+          contract: tokenContract,
+          owner: account.address,
+          spender: contestsContract.address,
+        });
 
-          const claimCall = {
-            to: contestsContract.address,
-            data: await encode(claimTx),
-            value,
-            chain,
-            client,
-          };
-
-          try {
-            const result = sendCalls(
-              {
-                calls: [approvalTx, claimCall],
-              },
-              {
-                onSuccess: async () => {
-                  // Invalidate both Redis and React Query caches
-                  await invalidateContestCaches(
-                    contestId.toString(),
-                    queryClient,
-                  );
-                  onSuccess?.();
-                },
-                onError: error => {
-                  console.error(
-                    "Error claiming boxes with batched ERC-20:",
-                    error,
-                  );
-                  setError(error as Error);
-                  onError?.(error as Error);
-                },
-              },
-            );
-
-            return result;
-          } catch (batchError) {
-            console.warn(
-              "Batching failed, falling back to sequential transactions:",
-              batchError,
-            );
-            // Fall back to sequential transactions if batching fails
-            // This handles cases where capability detection might be incorrect
-            const approvalTx = approve({
-              contract: tokenContract,
-              spender: contestsContract.address,
-              amountWei: totalCost,
-            });
-
-            const approvalResult = sendTransaction(approvalTx, {
-              onSuccess: () => {
-                const claimResult = sendTransaction(claimTx, {
-                  onSuccess: async () => {
-                    // Invalidate both Redis and React Query caches
-                    await invalidateContestCaches(
-                      contestId.toString(),
-                      queryClient,
-                    );
-                    onSuccess?.();
-                  },
-                  onError: error => {
-                    console.error(
-                      "Error claiming boxes (fallback second transaction):",
-                      error,
-                    );
-                    setError(error as Error);
-                    onError?.(error as Error);
-                  },
-                });
-
-                return claimResult;
-              },
-              onError: error => {
-                console.error(
-                  "Error approving token (fallback first transaction):",
-                  error,
-                );
-                setError(error as Error);
-                onError?.(error as Error);
-              },
-            });
-
-            return approvalResult;
+        try {
+          if (allowance >= totalCost) {
+            await sendTransactionAsync(claimTx);
+            await done();
+            return;
           }
-        } else {
-          // First transaction: Approve the token spending
+
           const approvalTx = approve({
             contract: tokenContract,
             spender: contestsContract.address,
             amountWei: totalCost,
           });
 
-          // Execute approval first
-          const approvalResult = sendTransaction(approvalTx, {
-            onSuccess: () => {
-              // Second transaction: Claim the boxes
-              // Execute claim transaction
-              const claimResult = sendTransaction(claimTx, {
-                onSuccess: async () => {
-                  // Invalidate both Redis and React Query caches
-                  await invalidateContestCaches(
-                    contestId.toString(),
-                    queryClient,
-                  );
-                  onSuccess?.();
-                },
-                onError: error => {
-                  console.error(
-                    "Error claiming boxes (second transaction):",
-                    error,
-                  );
-                  setError(error as Error);
-                  onError?.(error as Error);
-                },
+          if (supportsAtomicBatch(capabilities)) {
+            try {
+              const claimCall = {
+                to: contestsContract.address,
+                data: await encode(claimTx),
+                value,
+                chain,
+                client,
+              };
+              await sendCallsAsync({
+                calls: [approvalTx, claimCall],
+                atomicRequired: true,
               });
-
-              return claimResult;
-            },
-            onError: error => {
-              console.error(
-                "Error approving token (first transaction):",
-                error,
+              await done();
+              return;
+            } catch (batchError) {
+              // Never ask again after the user said no.
+              if (isUserRejection(batchError)) throw batchError;
+              console.warn(
+                "Batched approve + claim failed, using separate transactions:",
+                batchError,
               );
-              setError(error as Error);
-              onError?.(error as Error);
-            },
-          });
+            }
+          }
 
-          return approvalResult;
+          await sendTransactionAsync(approvalTx);
+          await sendTransactionAsync(claimTx);
+          await done();
+          return;
+        } catch (txError) {
+          console.error("Error claiming boxes with ERC-20:", txError);
+          setError(txError as Error);
+          onError?.(txError as Error);
+          return;
         }
       }
     } catch (err) {
@@ -288,7 +212,6 @@ export function useClaimBoxes() {
     error,
     walletCapabilities: capabilities,
     capabilitiesLoading,
-    supportsBatching:
-      !capabilitiesLoading && capabilities && !capabilities.message,
+    supportsBatching: !capabilitiesLoading && supportsAtomicBatch(capabilities),
   };
 }

@@ -24,6 +24,7 @@ import { useClaimBoxes } from "@/hooks/useClaimBoxes";
 import { useContestData } from "@/hooks/useContestData";
 import { useFarcasterContext } from "@/hooks/useFarcasterContext";
 import { useGameDetails } from "@/hooks/useGameDetails";
+import { claimErrorMessage } from "@/lib/wallet-batching";
 
 export default function ContestPage() {
   const params = useParams();
@@ -171,12 +172,12 @@ export default function ContestPage() {
         // onError callback
         error => {
           console.error("Failed to claim boxes:", error);
-          toast.error("Failed to claim boxes. Please try again.");
+          toast.error(claimErrorMessage(error));
         },
       );
     } catch (error) {
       console.error("Failed to claim boxes:", error);
-      toast.error("Failed to claim boxes. Please try again.");
+      toast.error(claimErrorMessage(error));
     }
   };
 
