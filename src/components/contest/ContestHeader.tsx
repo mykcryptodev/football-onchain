@@ -14,11 +14,13 @@ import { Contest } from "./types";
 
 interface ContestHeaderProps {
   contest: Contest;
+  gameStatus?: string;
   adminView?: boolean;
 }
 
 export function ContestHeader({
   contest,
+  gameStatus,
   adminView = false,
 }: ContestHeaderProps) {
   const { isInMiniApp } = useFarcasterContext();
@@ -80,8 +82,20 @@ export function ContestHeader({
           <h1 className="text-2xl font-black tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
             {contest.title}
           </h1>
-          <Badge variant={contest.boxesCanBeClaimed ? "default" : "secondary"}>
-            {contest.boxesCanBeClaimed ? "Active" : "Closed"}
+          <Badge
+            className="shrink-0 whitespace-nowrap"
+            variant={
+              gameStatus?.startsWith("Live") || gameStatus === "Halftime"
+                ? "default"
+                : "secondary"
+            }
+          >
+            {gameStatus ??
+              (contest.boxesClaimed >= 100
+                ? "Full"
+                : contest.boxesCanBeClaimed
+                  ? "Open"
+                  : "Locked")}
           </Badge>
         </div>
         <div

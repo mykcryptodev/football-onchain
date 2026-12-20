@@ -28,7 +28,7 @@ export default function ContestAdminPage() {
 
   const {
     contest,
-
+    gameScore,
     isLoading: loading,
     isRefreshing,
     refreshContestData,
@@ -179,7 +179,11 @@ export default function ContestAdminPage() {
           </span>
         </div>
 
-        <ContestHeader adminView contest={contest} />
+        <ContestHeader
+          adminView
+          contest={contest}
+          gameStatus={gameScore?.gameStatus}
+        />
 
         <div className="mx-auto mb-6 max-w-xl">
           <ContestActions

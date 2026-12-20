@@ -68,6 +68,7 @@ export interface ScoringPlay {
 }
 
 export interface GameScore {
+  gameStatus?: string;
   id: number;
   homeQ1LastDigit: number;
   homeQ2LastDigit: number;

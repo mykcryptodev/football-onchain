@@ -170,6 +170,7 @@ function JoinContestContent() {
         }
         return response.json() as Promise<GameScore>;
       },
+      refetchInterval: 60000,
       enabled: gameIds.length > 0,
       staleTime: 60 * 1000,
     })),
@@ -341,7 +342,7 @@ function JoinContestContent() {
                   Yours{account ? ` (${yoursCount})` : ""}
                 </TabsTrigger>
                 <TabsTrigger value="closed">
-                  Closed ({closedContests.length})
+                  Locked ({closedContests.length})
                 </TabsTrigger>
               </TabsList>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -391,7 +392,11 @@ function JoinContestContent() {
                 </div>
                 <div className="mt-4 grid gap-4 md:grid-cols-2">
                   {featuredContests.map(contest => (
-                    <ContestCard key={contest.id} contest={contest} />
+                    <ContestCard
+                      key={contest.id}
+                      contest={contest}
+                      gameStatus={gameScoresMap.get(contest.gameId)?.gameStatus}
+                    />
                   ))}
                 </div>
               </section>
@@ -402,7 +407,11 @@ function JoinContestContent() {
                 <EmptyState message="No contests match that game filter." />
               ) : (
                 filteredContests.map(contest => (
-                  <ContestCard key={contest.id} contest={contest} />
+                  <ContestCard
+                    key={contest.id}
+                    contest={contest}
+                    gameStatus={gameScoresMap.get(contest.gameId)?.gameStatus}
+                  />
                 ))
               )}
             </TabsContent>
@@ -412,7 +421,11 @@ function JoinContestContent() {
                 <EmptyState message="No open contests available right now." />
               ) : (
                 openContests.map(contest => (
-                  <ContestCard key={contest.id} contest={contest} />
+                  <ContestCard
+                    key={contest.id}
+                    contest={contest}
+                    gameStatus={gameScoresMap.get(contest.gameId)?.gameStatus}
+                  />
                 ))
               )}
             </TabsContent>
@@ -428,17 +441,25 @@ function JoinContestContent() {
                 <EmptyState message="You haven't claimed any boxes yet." />
               ) : (
                 yoursContests.map(contest => (
-                  <ContestCard key={contest.id} contest={contest} />
+                  <ContestCard
+                    key={contest.id}
+                    contest={contest}
+                    gameStatus={gameScoresMap.get(contest.gameId)?.gameStatus}
+                  />
                 ))
               )}
             </TabsContent>
 
             <TabsContent className="space-y-4" value="closed">
               {closedContests.length === 0 ? (
-                <EmptyState message="No closed contests." />
+                <EmptyState message="No locked grids." />
               ) : (
                 closedContests.map(contest => (
-                  <ContestCard key={contest.id} contest={contest} />
+                  <ContestCard
+                    key={contest.id}
+                    contest={contest}
+                    gameStatus={gameScoresMap.get(contest.gameId)?.gameStatus}
+                  />
                 ))
               )}
             </TabsContent>
