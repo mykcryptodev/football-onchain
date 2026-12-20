@@ -24,3 +24,19 @@ export async function claimValue(
   if (claimed + selected < 100) return nativeCost;
   return nativeCost + (await quote());
 }
+
+/**
+ * Short label for the randomness reserve: two significant digits of ETH,
+ * plus a rough dollar amount when the ETH price is known.
+ */
+export function formatReserve(wei: bigint, ethPriceUsd?: number) {
+  const eth = Number(wei) / 1e18;
+  const ethLabel = `${Number(eth.toPrecision(2)).toLocaleString("en-US", {
+    maximumSignificantDigits: 2,
+    maximumFractionDigits: 18,
+  })} ETH`;
+  if (!ethPriceUsd) return ethLabel;
+  const usd = eth * ethPriceUsd;
+  const usdLabel = usd < 0.01 ? "< $0.01" : `~$${usd.toFixed(2)}`;
+  return `${ethLabel} (${usdLabel})`;
+}
