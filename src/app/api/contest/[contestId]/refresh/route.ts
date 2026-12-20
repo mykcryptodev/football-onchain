@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { chain } from "@/constants";
-import { getContestCacheKey, redis, safeRedisOperation } from "@/lib/redis";
+import { chain, contests } from "@/constants";
+import {
+  getContestCacheKey,
+  getContestsListCacheKey,
+  redis,
+  safeRedisOperation,
+} from "@/lib/redis";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -38,8 +43,11 @@ export async function POST(
   }
 
   const cacheKey = getContestCacheKey(contestId, chainId);
+  // The browse list caches box counts and contest membership too; clear it so
+  // new contests and claims show up immediately. Same key /api/contests uses.
+  const listKey = `${getContestsListCacheKey(chainId)}:${contests[chainId as keyof typeof contests]}`;
   const redisClient = redis;
-  await safeRedisOperation(() => redisClient.del(cacheKey), null);
+  await safeRedisOperation(() => redisClient.del(cacheKey, listKey), null);
 
   return NextResponse.json({ refreshed: true });
 }
