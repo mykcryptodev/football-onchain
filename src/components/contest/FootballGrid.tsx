@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { ZERO_ADDRESS } from "thirdweb";
 import {
   AccountAvatar,
@@ -91,6 +92,7 @@ export function FootballGrid({
   isClaimingBoxes = false,
   listings,
 }: FootballGridProps) {
+  const [fitBoard, setFitBoard] = useState(false);
   const fillsGrid =
     selectedBoxes.length > 0 &&
     Number(contest.boxesClaimed) + selectedBoxes.length >= 100;
@@ -160,17 +162,15 @@ export function FootballGrid({
     actualTokenId: number,
     boxOwner?: string,
   ) => {
+    if (selectedBoxes.includes(boxPosition)) {
+      return "bg-primary text-primary-foreground font-bold";
+    }
     const box = boxOwners.find(b => b.tokenId === actualTokenId);
     if (!box) {
       // Default neutral styling for unclaimed boxes
       return contest?.boxesCanBeClaimed
         ? "bg-background hover:bg-muted/50 cursor-pointer"
         : "bg-background";
-    }
-
-    // Selected boxes - keep blue for selection feedback
-    if (selectedBoxes.includes(boxPosition)) {
-      return "bg-blue-500 text-white";
     }
 
     // Check if this box belongs to the current user
@@ -302,19 +302,36 @@ export function FootballGrid({
             </span>
           </div>
         )}
-        {contest.boxesCanBeClaimed && (
-          <p className="text-sm text-muted-foreground mt-1">
-            Click on empty squares to select them for purchase
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">
+            {contest.boxesCanBeClaimed
+              ? "Tap an empty square to select or deselect it."
+              : "Tap a claimed square to see its owner."}
+            {!fitBoard && (
+              <span className="block font-medium text-foreground min-[542px]:hidden">
+                Swipe to see more columns.
+              </span>
+            )}
           </p>
-        )}
-        <div className="overflow-x-auto -mx-4 sm:mx-0">
-          <div className="grid grid-cols-11 gap-0.5 sm:gap-1 w-full rounded-lg p-0.5 sm:p-1">
+          <Button
+            className="h-11 min-[542px]:hidden"
+            type="button"
+            variant="outline"
+            onClick={() => setFitBoard(value => !value)}
+          >
+            {fitBoard ? "Enlarge" : "Fit board"}
+          </Button>
+        </div>
+        <div className="overflow-x-auto overscroll-x-contain scroll-pl-12 rounded-xl border bg-muted/40">
+          <div
+            className={`grid grid-cols-11 gap-0.5 sm:gap-1 w-full p-0.5 sm:p-1 ${fitBoard ? "" : "min-w-[508px] sm:min-w-0"}`}
+          >
             {/* Header row with away team scores */}
-            <div className="aspect-square bg-muted p-1 sm:p-2 text-center font-semibold text-xs sm:text-sm border border-border rounded flex items-center justify-center min-w-[2.5rem] sm:min-w-0" />
+            <div className="aspect-square bg-muted p-1 sm:p-2 text-center font-semibold text-xs sm:text-sm border border-border rounded flex items-center justify-center min-w-0" />
             {contest.cols.map((col, i) => (
               <div
                 key={i}
-                className={`aspect-square p-1 sm:p-2 text-center font-semibold text-xs sm:text-sm border border-border rounded flex items-center justify-center min-w-[2.5rem] sm:min-w-0 ${
+                className={`aspect-square p-1 sm:p-2 text-center font-semibold text-xs sm:text-sm border border-border rounded flex items-center justify-center min-w-0 ${
                   awayTeamColor
                     ? getTextColorClass(awayTeamColor)
                     : "bg-muted text-foreground"
@@ -336,7 +353,7 @@ export function FootballGrid({
               <div key={row} className="contents">
                 {/* Home team score header */}
                 <div
-                  className={`aspect-square p-1 sm:p-2 text-center font-semibold text-xs sm:text-sm border border-border rounded flex items-center justify-center min-w-[2.5rem] sm:min-w-0 ${
+                  className={`sticky left-0 z-10 aspect-square p-1 sm:p-2 text-center font-semibold text-xs sm:text-sm border border-border rounded flex items-center justify-center min-w-0 ${
                     homeTeamColor
                       ? getTextColorClass(homeTeamColor)
                       : "bg-muted text-foreground"
@@ -401,10 +418,18 @@ export function FootballGrid({
                       : "";
 
                   return (
-                    <div
+                    <button
                       key={col}
+                      aria-label={`Square ${boxPosition}${isMyBox ? ", yours" : isClaimedByUser ? ", claimed" : ""}${isForSale ? ", for sale" : ""}${isWinner ? ", winner" : ""}`}
+                      disabled={!isClaimedByUser && !contest.boxesCanBeClaimed}
+                      type="button"
+                      aria-pressed={
+                        !isClaimedByUser && contest.boxesCanBeClaimed
+                          ? selectedBoxes.includes(boxPosition)
+                          : undefined
+                      }
                       className={`
-                       relative aspect-square p-0.5 sm:p-1 text-[10px] sm:text-xs text-center flex flex-col justify-center items-center transition-colors rounded border ${borderColor} min-w-[2.5rem] sm:min-w-0
+                       relative focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary aspect-square p-0 sm:p-1 text-[10px] sm:text-xs text-center flex flex-col justify-center items-center transition-colors rounded border ${borderColor} min-w-0
                        ${
                          isWinner
                            ? "bg-emerald-100 dark:bg-emerald-900/30"
@@ -426,23 +451,23 @@ export function FootballGrid({
                       }}
                     >
                       {isForSale ? (
-                        <span className="absolute right-0.5 top-0.5 rounded-full bg-amber-500 px-1 text-[7px] font-semibold uppercase tracking-wide text-white shadow-sm sm:text-[8px]">
+                        <span className="absolute z-[1] right-0.5 top-0.5 rounded-full bg-amber-500 px-1 text-[7px] font-semibold uppercase tracking-wide text-white shadow-sm sm:text-[8px]">
                           Sale
                         </span>
                       ) : isMyBox ? (
-                        <span className="absolute right-0.5 top-0.5 rounded-full bg-sky-500 px-1 text-[7px] font-semibold uppercase tracking-wide text-white shadow-sm sm:text-[8px]">
+                        <span className="absolute z-[1] right-0.5 top-0.5 rounded-full bg-sky-500 px-1 text-[7px] font-semibold uppercase tracking-wide text-white shadow-sm sm:text-[8px]">
                           You
                         </span>
                       ) : null}
                       {!isClaimedByUser && (
-                        <div className="font-mono text-[10px] sm:text-xs">
+                        <span className="font-mono text-xs sm:text-sm">
                           {boxPosition}
-                        </div>
+                        </span>
                       )}
                       {isClaimedByUser && (
                         <ClaimedBoxAvatar owner={box.owner} />
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -451,15 +476,16 @@ export function FootballGrid({
         </div>
 
         {selectedBoxes.length > 0 && contest.boxesCanBeClaimed && (
-          <div className="fixed bottom-0 left-0 right-0 z-50 bg-muted shadow-xl rounded-t-lg border-t">
-            <div className="container mx-auto px-4 py-4">
-              <div className="flex items-center justify-between">
+          <div className="fixed bottom-0 left-0 right-0 z-50 max-h-[50dvh] overflow-y-auto rounded-t-2xl border-t bg-card pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_30px_rgba(0,0,0,.15)]">
+            <div className="container mx-auto px-4 py-3 [overflow-wrap:anywhere]">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="font-semibold">
-                    {selectedBoxes.length} boxes selected
+                    {selectedBoxes.length}{" "}
+                    {selectedBoxes.length === 1 ? "box" : "boxes"} selected
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    Box cost:{" "}
+                    Subtotal:{" "}
                     {totalCostLoading ? (
                       "..."
                     ) : (
@@ -486,7 +512,11 @@ export function FootballGrid({
                     more
                   </p>
                 ) : (
-                  <Button disabled={isClaimingBoxes} onClick={onClaimBoxes}>
+                  <Button
+                    className="h-11"
+                    disabled={isClaimingBoxes}
+                    onClick={onClaimBoxes}
+                  >
                     {isClaimingBoxes ? "Claiming..." : "Claim Boxes"}
                   </Button>
                 )}
@@ -503,9 +533,9 @@ export function FootballGrid({
 
               {/* Swap token button */}
               {tokenInfo && (
-                <div className="mt-3 py-3 border-t border-border">
+                <div className="mt-2 pt-2 border-t border-border">
                   <Button
-                    className="w-full"
+                    className="h-11 w-full"
                     disabled={isSwapping}
                     type="button"
                     variant="outline"

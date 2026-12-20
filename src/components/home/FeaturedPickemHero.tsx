@@ -115,7 +115,7 @@ export function FeaturedPickemHero({ contestId }: FeaturedPickemHeroProps) {
 
   return (
     <Link
-      className="group block rounded-[2rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+      className="group block min-w-0 rounded-3xl sm:rounded-[2rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-4 focus-visible:ring-offset-background"
       href={contestId === undefined ? "/pickem" : `/pickem/${contestId}`}
       aria-label={
         contestId === undefined
@@ -123,42 +123,47 @@ export function FeaturedPickemHero({ contestId }: FeaturedPickemHeroProps) {
           : `View featured Pick’em contest ${contestId}`
       }
     >
-      <div className="field-board relative overflow-hidden rounded-[2rem] border bg-[#10281e] p-5 text-[#f4f4e9] shadow-[0_30px_90px_-45px_rgba(5,25,16,.9)] transition-transform group-hover:-translate-y-1 sm:p-7">
+      <div className="field-board relative overflow-hidden rounded-3xl sm:rounded-[2rem] border bg-[#10281e] p-4 text-[#f4f4e9] shadow-[0_30px_90px_-45px_rgba(5,25,16,.9)] motion-safe:transition-transform motion-safe:group-hover:-translate-y-1 sm:p-7">
         <div className="absolute inset-0 field-lines opacity-80" />
-        <div className="relative flex flex-col gap-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1 basis-48">
-              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#a8c6b4]">
-                {contestId !== undefined &&
-                contestId === featuredPickemContestOfWeekId
-                  ? "Featured contest of the week"
-                  : "Weekly pool"}
-              </p>
-              <p className="mt-2 text-2xl font-bold tracking-tight">
+        <div className="relative flex flex-col gap-4 sm:gap-6">
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#a8c6b4]">
+              {contestId !== undefined &&
+              contestId === featuredPickemContestOfWeekId
+                ? "Featured contest of the week"
+                : "Weekly pool"}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xl font-bold tracking-tight sm:text-2xl">
                 {contest
                   ? `Week ${contest.weekNumber} Pick’em`
                   : contestId === undefined
-                    ? "Your next winning week"
-                    : "Loading Pick’em"}
+                    ? "Find your next pool"
+                    : contestQuery.isError
+                      ? "Contest unavailable"
+                      : "Loading Pick’em…"}
               </p>
-            </div>
-            <div className="shrink-0 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 font-mono text-xs">
-              {contest ? `${contest.totalPlayers} players` : "— players"}
+              {contest && (
+                <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 font-mono text-xs">
+                  {contest.totalPlayers}{" "}
+                  {contest.totalPlayers === 1 ? "player" : "players"}
+                </span>
+              )}
             </div>
           </div>
 
           {featuredGame ? (
             <div className="rounded-[1.5rem] border border-white/15 bg-black/20 p-4 backdrop-blur-sm sm:p-5">
               {liveGame ? (
-                <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-[#ff5d5d]">
+                <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-[#ff5d5d]">
                   <span className="relative flex size-2">
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-500 opacity-75" />
+                    <span className="absolute inline-flex size-full motion-safe:animate-ping rounded-full bg-red-500 opacity-75" />
                     <span className="relative inline-flex size-2 rounded-full bg-red-500" />
                   </span>
                   Live · {formatLiveGameStatus(liveGame)}
                 </div>
               ) : (
-                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#a8c6b4]">
+                <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#a8c6b4]">
                   Next up ·{" "}
                   {new Date(featuredGame.kickoff).toLocaleString([], {
                     weekday: "short",
@@ -212,7 +217,7 @@ export function FeaturedPickemHero({ contestId }: FeaturedPickemHeroProps) {
                   </div>
                 ))}
               </div>
-              <p className="mt-4 flex items-center justify-between text-xs text-[#cbd8cf]">
+              <p className="mt-4 flex flex-wrap items-center justify-between gap-2 [overflow-wrap:anywhere] text-xs text-[#cbd8cf]">
                 <span>
                   {contest && prizePool ? `${prizePool} on the line` : ""}
                 </span>
@@ -223,33 +228,27 @@ export function FeaturedPickemHero({ contestId }: FeaturedPickemHeroProps) {
                 </span>
               </p>
             </div>
-          ) : (
-            <div className="relative mx-auto flex aspect-square w-[78%] items-center justify-center rounded-full border border-white/25 bg-black/10">
-              <div className="absolute inset-[12%] rounded-full border border-dashed border-white/25" />
-              <div className="text-center">
-                <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#a8c6b4]">
+          ) : contest ? (
+            <div className="rounded-2xl border border-white/15 bg-black/20 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[#cbd8cf]">
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em]">
                   Prize pool
                 </p>
-                <p className="mt-2 text-5xl font-black tracking-[-0.06em] sm:text-6xl">
-                  {contest && prizePool ? prizePool : "—"}
-                </p>
-                <p className="mt-3 text-sm text-[#cbd8cf]">
-                  {contest
-                    ? `${contest.totalEntries} ${contest.totalEntries === 1 ? "entry" : "entries"}`
-                    : contestId === undefined
-                      ? "Find your next pool"
-                      : contestQuery.isError
-                        ? "Contest unavailable"
-                        : "Loading contest"}
+                <p className="text-sm">
+                  {contest.totalEntries}{" "}
+                  {contest.totalEntries === 1 ? "entry" : "entries"}
                 </p>
               </div>
+              <p className="mt-2 text-3xl font-black tracking-tight text-[#e5ff4f] [overflow-wrap:anywhere] sm:text-4xl">
+                {prizePool || "—"}
+              </p>
             </div>
-          )}
+          ) : null}
 
-          <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-[#e5ff4f] p-4 text-[#142018] sm:gap-4">
+          <div className="flex items-center gap-3 rounded-2xl border border-white/15 bg-[#e5ff4f] p-3 text-[#142018] sm:gap-4 sm:p-4">
             <Image
               alt="Bankrball"
-              className="size-12 shrink-0 object-contain sm:size-16"
+              className="size-9 shrink-0 object-contain sm:size-16"
               height={64}
               src="/icon.png"
               width={64}
@@ -260,7 +259,7 @@ export function FeaturedPickemHero({ contestId }: FeaturedPickemHeroProps) {
                   ? "Explore Pick’em"
                   : "View Pick’em contest"}
               </p>
-              <p className="mt-1 text-xs text-[#3e4c42]">
+              <p className="mt-1 hidden text-xs text-[#3e4c42] sm:block">
                 Pick the winners. Climb the leaderboard.
               </p>
             </div>

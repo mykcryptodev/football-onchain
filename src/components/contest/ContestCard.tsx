@@ -2,11 +2,7 @@
 
 import { Users } from "lucide-react";
 import Link from "next/link";
-import {
-  AccountAvatar,
-  AccountProvider,
-  Blobbie,
-} from "thirdweb/react";
+import { AccountAvatar, AccountProvider, Blobbie } from "thirdweb/react";
 
 import type { ContestListItem } from "@/app/api/contests/route";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -39,10 +35,10 @@ export function ContestCard({ contest }: ContestCardProps) {
   const isOpen = contest.boxesCanBeClaimed && !isFull;
 
   return (
-    <Card className="hover:shadow-lg transition-shadow">
-      <CardHeader>
-        <div className="flex justify-between items-start">
-          <div className="flex-1">
+    <Card className="h-full min-w-0 py-4 hover:border-primary/50 sm:py-6">
+      <CardHeader className="grid-cols-1 px-4">
+        <div className="flex justify-between items-start gap-2">
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <CardTitle className="text-xl mb-2">{contest.title}</CardTitle>
             {contest.description && (
               <p className="text-sm text-muted-foreground line-clamp-2">
@@ -80,7 +76,7 @@ export function ContestCard({ contest }: ContestCardProps) {
                   />
                 </AccountProvider>
               )}
-              <span className="text-xs text-muted-foreground">
+              <span className="truncate text-xs text-muted-foreground">
                 {profileLoading
                   ? "Loading..."
                   : profile?.name ||
@@ -91,29 +87,31 @@ export function ContestCard({ contest }: ContestCardProps) {
           <Badge
             variant={isOpen ? "default" : isFull ? "secondary" : "outline"}
           >
-            {isOpen ? "Open" : isFull ? "Full" : "Closed"}
+            {isOpen ? `${spotsRemaining} left` : isFull ? "Full" : "Closed"}
           </Badge>
         </div>
       </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
+      <CardContent className="mt-auto px-4">
+        <div className="space-y-3">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-sm text-muted-foreground mb-1">Box Cost</p>
-              <p className="text-lg font-semibold">{boxCostFormatted}</p>
+              <p className="text-base font-bold tabular-nums [overflow-wrap:anywhere] sm:text-lg">
+                {boxCostFormatted}
+              </p>
             </div>
             <div>
-              <p className="text-sm text-muted-foreground mb-1">Spots Filled</p>
+              <p className="text-sm text-muted-foreground mb-1">Boxes filled</p>
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-muted-foreground" />
-                <p className="text-lg font-semibold">
-                  {contest.boxesClaimed}/{totalBoxes}
+                <p className="text-base font-bold tabular-nums [overflow-wrap:anywhere] sm:text-lg">
+                  {contest.boxesClaimed} of {totalBoxes}
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="w-full bg-secondary rounded-full h-2">
+          <div className="w-full bg-muted rounded-full h-2">
             <div
               className="bg-primary rounded-full h-2 transition-all"
               style={{
@@ -122,11 +120,11 @@ export function ContestCard({ contest }: ContestCardProps) {
             />
           </div>
 
-          <Link className="block" href={`/contest/${contest.id}`}>
-            <Button className="w-full" size="lg" variant="default">
-              {isOpen ? "Join Contest" : "View Contest"}
-            </Button>
-          </Link>
+          <Button asChild className="w-full" size="lg">
+            <Link href={`/contest/${contest.id}`}>
+              {isOpen ? "Choose squares" : "View contest"}
+            </Link>
+          </Button>
         </div>
       </CardContent>
     </Card>

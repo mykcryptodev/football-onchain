@@ -49,9 +49,9 @@ export function FeaturedContestsSection() {
   const isSingleFeatured = featuredContests.length === 1;
 
   return (
-    <section className="py-14 md:py-20">
-      <div className="rounded-[2rem] border bg-card/55 p-5 shadow-[0_24px_70px_-55px_rgba(15,45,28,.7)] md:p-9">
-        <div className="mb-8 max-w-xl">
+    <section className="py-8 md:py-20">
+      <div className="rounded-[2rem] border bg-card/55 p-3 shadow-[0_24px_70px_-55px_rgba(15,45,28,.7)] md:p-9">
+        <div className="mb-5 max-w-xl px-1 md:mb-8">
           <h2 className="text-3xl font-black tracking-[-0.04em] md:text-4xl">
             Featured Squares
           </h2>
@@ -63,7 +63,7 @@ export function FeaturedContestsSection() {
           <FeaturedSkeleton />
         ) : featuredContests.length > 0 ? (
           <div
-            className={`grid gap-4 md:grid-cols-2 ${
+            className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${
               isSingleFeatured ? "md:grid-cols-1 justify-items-center" : ""
             }`}
           >

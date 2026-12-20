@@ -77,12 +77,12 @@ export function ContestStats({ contest }: ContestStatsProps) {
         />
       )}
       <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
-        <Card>
+        <Card className="min-w-0 rounded-2xl py-1 [overflow-wrap:anywhere] sm:py-2">
           <CardContent className="p-2 sm:p-4">
             <div className="text-xs sm:text-sm text-muted-foreground">
               Box Cost
             </div>
-            <div className="text-lg sm:text-2xl font-bold">
+            <div className="text-sm sm:text-2xl font-bold tabular-nums">
               {boxCostLoading ? (
                 "..."
               ) : (
@@ -90,7 +90,7 @@ export function ContestStats({ contest }: ContestStatsProps) {
                   {boxCostFormatted.split(" ")[0]}{" "}
                   {tokenInfo && (
                     <button
-                      className="underline text-primary hover:text-primary/80 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="max-w-full underline text-primary hover:text-primary/80 disabled:opacity-50 disabled:cursor-not-allowed"
                       disabled={isSwapping}
                       type="button"
                       onClick={swap}
@@ -106,7 +106,7 @@ export function ContestStats({ contest }: ContestStatsProps) {
               (tokenPricingLoading ? (
                 <div className="text-xs text-muted-foreground">...</div>
               ) : (
-                boxCostUsd && (
+                boxCostUsd != null && (
                   <div className="text-xs text-muted-foreground">
                     ≈ {formatUsd(boxCostUsd)}
                   </div>
@@ -115,23 +115,23 @@ export function ContestStats({ contest }: ContestStatsProps) {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0 rounded-2xl py-1 [overflow-wrap:anywhere] sm:py-2">
           <CardContent className="p-2 sm:p-4">
             <div className="text-xs sm:text-sm text-muted-foreground">
-              Boxes Claimed
+              Claimed
             </div>
-            <div className="text-lg sm:text-2xl font-bold">
+            <div className="text-sm sm:text-2xl font-bold tabular-nums">
               {contest.boxesClaimed}/100
             </div>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0 rounded-2xl py-1 [overflow-wrap:anywhere] sm:py-2">
           <CardContent className="p-2 sm:p-4">
             <div className="text-xs sm:text-sm text-muted-foreground">
               Prize Pool
             </div>
-            <div className="text-lg sm:text-2xl font-bold">
+            <div className="text-sm sm:text-2xl font-bold tabular-nums">
               {totalRewardsLoading ? (
                 "..."
               ) : (
@@ -139,7 +139,7 @@ export function ContestStats({ contest }: ContestStatsProps) {
                   {totalRewardsFormatted.split(" ")[0]}{" "}
                   {tokenInfo && (
                     <button
-                      className="underline text-primary hover:text-primary/80 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="max-w-full underline text-primary hover:text-primary/80 disabled:opacity-50 disabled:cursor-not-allowed"
                       disabled={isSwapping}
                       type="button"
                       onClick={swap}
@@ -155,7 +155,7 @@ export function ContestStats({ contest }: ContestStatsProps) {
               (tokenPricingLoading ? (
                 <div className="text-xs text-muted-foreground">...</div>
               ) : (
-                totalRewardsUsd && (
+                totalRewardsUsd != null && (
                   <div className="text-xs text-muted-foreground">
                     ≈ {formatUsd(totalRewardsUsd)}
                   </div>

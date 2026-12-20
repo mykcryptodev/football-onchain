@@ -248,7 +248,7 @@ export default function SwipePicks({
         <div className="flex items-baseline justify-between text-sm">
           <span className="font-semibold">
             {pickedCount === total
-              ? "Every pick is in 🔥"
+              ? "Ready to review"
               : `${total - pickedCount} to go`}
           </span>
           <span className="tabular-nums text-muted-foreground">
@@ -278,7 +278,7 @@ export default function SwipePicks({
           <div className="swipe-pop absolute inset-0 flex flex-col items-center justify-center gap-4 rounded-3xl border bg-gradient-to-br from-primary/20 via-card to-fuchsia-500/20 p-6 text-center shadow-xl">
             <PartyPopper className="size-14 text-primary" />
             <p className="text-2xl font-black tracking-tight">
-              All {total} picks locked in
+              All {total} picks selected
             </p>
             <p className="text-sm text-muted-foreground">
               Add your tiebreaker and enter. Changed your mind? Go back and
@@ -306,10 +306,14 @@ export default function SwipePicks({
                   ? "none"
                   : `transform ${FLY_MS}ms cubic-bezier(.2,.8,.2,1)`,
               }}
-              onPointerCancel={onPointerUp}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
+              onPointerCancel={event => {
+                if (pointer.current?.id !== event.pointerId) return;
+                pointer.current = null;
+                setDrag({ dx: 0, active: false });
+              }}
             >
               <div
                 aria-hidden
@@ -323,7 +327,7 @@ export default function SwipePicks({
                 className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/30 to-black/70"
               />
 
-              <div className="relative flex h-full flex-col p-5 text-white">
+              <div className="relative flex h-full flex-col p-3 sm:p-5 text-white">
                 <div className="flex items-center justify-between text-xs font-medium text-white/85">
                   <span>{formatKickoffTime(game.kickoff)}</span>
                   <span>
@@ -345,7 +349,7 @@ export default function SwipePicks({
                           intent !== null && intent !== side && "opacity-60",
                         )}
                       >
-                        <div className="grid size-24 place-items-center rounded-full bg-white/95 p-3 shadow-lg ring-4 ring-white/30">
+                        <div className="grid size-20 sm:size-24 place-items-center rounded-full bg-white/95 p-3 shadow-lg ring-4 ring-white/30">
                           {info.logo ? (
                             // ESPN team marks are remote images without next/image config.
                             // eslint-disable-next-line @next/next/no-img-element
@@ -451,7 +455,7 @@ export default function SwipePicks({
                 {celebration.random && <Dices className="size-5" />}
                 {celebration.bulk
                   ? `${celebration.label} randomized`
-                  : `${celebration.label} locked in`}
+                  : `${celebration.label} selected`}
               </span>
             </div>
           </div>
@@ -461,6 +465,7 @@ export default function SwipePicks({
       <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-2">
         <Button
           aria-label="Go back to the previous game"
+          className="size-11"
           disabled={disabled || busy || (history.length === 0 && index === 0)}
           size="icon"
           variant="outline"
@@ -469,7 +474,7 @@ export default function SwipePicks({
           <Undo2 className="size-4" />
         </Button>
         <Button
-          className="h-12 font-bold"
+          className="h-12 min-w-0 px-1 font-bold"
           disabled={disabled || busy || done}
           variant="secondary"
           onClick={() => commit(0)}
@@ -486,7 +491,7 @@ export default function SwipePicks({
           <Dices className={cn("size-6", rolling !== null && "animate-spin")} />
         </Button>
         <Button
-          className="h-12 font-bold"
+          className="h-12 min-w-0 px-1 font-bold"
           disabled={disabled || busy || done}
           variant="secondary"
           onClick={() => commit(1)}
@@ -496,7 +501,7 @@ export default function SwipePicks({
       </div>
 
       <Button
-        className="w-full"
+        className="min-h-11 w-full"
         disabled={disabled || busy || pickedCount === total}
         variant="ghost"
         onClick={randomizeRest}
