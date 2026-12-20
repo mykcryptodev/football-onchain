@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { ZERO_ADDRESS } from "thirdweb";
 import {
   AccountAvatar,
@@ -6,6 +7,7 @@ import {
   useActiveAccount,
   useWalletBalance,
 } from "thirdweb/react";
+import { formatEther } from "viem";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -16,6 +18,7 @@ import { useSwapToken } from "@/hooks/useSwapToken";
 import { useTeamColors } from "@/hooks/useTeamColors";
 import { useTokenInfo } from "@/hooks/useTokenInfo";
 import { useUserProfile } from "@/hooks/useUserProfile";
+import { quoteRandomness } from "@/lib/box-claim";
 import { getPayoutStrategyType } from "@/lib/payout-utils";
 import { resolveAvatarUrl } from "@/lib/utils";
 import { client } from "@/providers/Thirdweb";
@@ -88,6 +91,15 @@ export function FootballGrid({
   isClaimingBoxes = false,
   listings,
 }: FootballGridProps) {
+  const fillsGrid =
+    selectedBoxes.length > 0 &&
+    Number(contest.boxesClaimed) + selectedBoxes.length >= 100;
+  const { data: reserve } = useQuery({
+    queryKey: ["squares-randomness-quote", chain.id],
+    queryFn: quoteRandomness,
+    enabled: fillsGrid,
+    refetchInterval: 15000,
+  });
   const account = useActiveAccount();
   const currentUserAddress = account?.address?.toLowerCase();
 
@@ -447,7 +459,7 @@ export function FootballGrid({
                     {selectedBoxes.length} boxes selected
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    Total cost:{" "}
+                    Box cost:{" "}
                     {totalCostLoading ? (
                       "..."
                     ) : (
@@ -479,6 +491,15 @@ export function FootballGrid({
                   </Button>
                 )}
               </div>
+
+              {fillsGrid && (
+                <p className="mt-2 text-sm">
+                  Filling the grid requests random numbers and locks the boxes.{" "}
+                  Estimated ETH reserve:{" "}
+                  {reserve ? formatEther(reserve) : "checking…"}. Unused ETH is
+                  returned.
+                </p>
+              )}
 
               {/* Swap token button */}
               {tokenInfo && (

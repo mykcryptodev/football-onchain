@@ -1,6 +1,6 @@
 import { Abi } from "thirdweb/utils";
 
-export const abi: Abi = [
+export const typedContestsAbi = [
   {
     type: "constructor",
     inputs: [
@@ -2237,4 +2237,6 @@ export const abi: Abi = [
     name: "ZeroAddress",
     inputs: [],
   },
-] as const;
+] as const satisfies Abi;
+
+export const abi: Abi = typedContestsAbi;

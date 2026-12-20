@@ -4,6 +4,7 @@ import {
   encode,
   getContract,
   prepareContractCall,
+  readContract,
   ZERO_ADDRESS,
 } from "thirdweb";
 import { approve } from "thirdweb/extensions/erc20";
@@ -15,7 +16,8 @@ import {
 } from "thirdweb/react";
 
 import { chain, contests } from "@/constants";
-import { abi as contestsAbi } from "@/constants/abis/contests";
+import { typedContestsAbi as contestsAbi } from "@/constants/abis/contests";
+import { claimValue } from "@/lib/box-claim";
 import { invalidateContestCaches } from "@/lib/cache-utils";
 import { client } from "@/providers/Thirdweb";
 
@@ -81,26 +83,31 @@ export function useClaimBoxes() {
       const player = playerAddress || account.address;
 
       // Calculate the total cost for the boxes
-      let value = BigInt(0);
       if (contestData?.boxCost) {
         const numBoxes = tokenIds.length;
         const boxCostWei = BigInt(contestData.boxCost.amount);
         const totalCost = boxCostWei * BigInt(numBoxes);
 
-        // Only send ETH if the currency is native ETH (address 0)
-        if (contestData.boxCost.currency === ZERO_ADDRESS) {
-          value = totalCost;
+        const isNative = contestData.boxCost.currency === ZERO_ADDRESS;
+        const latest = await readContract({
+          contract: contestsContract,
+          method: "getContestData",
+          params: [BigInt(contestId)],
+        });
+        const value = await claimValue(
+          Number(latest.boxesClaimed),
+          numBoxes,
+          isNative ? totalCost : 0n,
+        );
+        const claimTx = prepareContractCall({
+          contract: contestsContract,
+          method: "claimBoxes",
+          params: [tokenIds.map(id => BigInt(id)), player],
+          value,
+        });
 
-          // For ETH payments, use simple contract call
-          const transaction = prepareContractCall({
-            contract: contestsContract,
-            method:
-              "function claimBoxes(uint256[] tokenIds, address player) external payable",
-            params: [tokenIds.map(id => BigInt(id)), player],
-            value: value,
-          });
-
-          const result = sendTransaction(transaction, {
+        if (isNative) {
+          const result = sendTransaction(claimTx, {
             onSuccess: async () => {
               // Invalidate both Redis and React Query caches
               await invalidateContestCaches(contestId.toString(), queryClient);
@@ -117,7 +124,6 @@ export function useClaimBoxes() {
         }
 
         // For ERC-20 tokens, check wallet capabilities for batching support
-        value = BigInt(0);
 
         // Create ERC-20 contract instance using thirdweb extension
         const tokenContract = getContract({
@@ -138,19 +144,10 @@ export function useClaimBoxes() {
             amountWei: totalCost,
           });
 
-          // Prepare claim transaction
-          const claimTx = prepareContractCall({
-            contract: contestsContract,
-            method:
-              "function claimBoxes(uint256[] tokenIds, address player) external payable",
-            params: [tokenIds.map(id => BigInt(id)), player],
-            value: BigInt(0),
-          });
-
           const claimCall = {
             to: contestsContract.address,
             data: await encode(claimTx),
-            value: BigInt(0),
+            value,
             chain,
             client,
           };
@@ -196,14 +193,6 @@ export function useClaimBoxes() {
 
             const approvalResult = sendTransaction(approvalTx, {
               onSuccess: () => {
-                const claimTx = prepareContractCall({
-                  contract: contestsContract,
-                  method:
-                    "function claimBoxes(uint256[] tokenIds, address player) external payable",
-                  params: [tokenIds.map(id => BigInt(id)), player],
-                  value: BigInt(0),
-                });
-
                 const claimResult = sendTransaction(claimTx, {
                   onSuccess: async () => {
                     // Invalidate both Redis and React Query caches
@@ -249,14 +238,6 @@ export function useClaimBoxes() {
           const approvalResult = sendTransaction(approvalTx, {
             onSuccess: () => {
               // Second transaction: Claim the boxes
-              const claimTx = prepareContractCall({
-                contract: contestsContract,
-                method:
-                  "function claimBoxes(uint256[] tokenIds, address player) external payable",
-                params: [tokenIds.map(id => BigInt(id)), player],
-                value: BigInt(0),
-              });
-
               // Execute claim transaction
               const claimResult = sendTransaction(claimTx, {
                 onSuccess: async () => {

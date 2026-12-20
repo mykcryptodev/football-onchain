@@ -538,6 +538,27 @@ contract ContestsRefundTest is Test {
         assertEq(bob.balance - bobBefore, perBox * 50, "bob holds 50 boxes");
     }
 
+    function testLastUsdcBuyerFundsRequestWithoutSubsidy() public {
+        uint256 id = _createUsdcContest();
+        usdc.mint(alice, 99 * USDC_COST);
+        usdc.mint(bob, USDC_COST);
+        vm.startPrank(alice);
+        usdc.approve(address(contests), 99 * USDC_COST);
+        contests.claimBoxes(_ids(id, 0, 99), alice);
+        vm.stopPrank();
+        assertEq(contests.randomValuesRequestedAt(id), 0);
+        uint256 before = bob.balance;
+        vm.startPrank(bob);
+        usdc.approve(address(contests), USDC_COST);
+        contests.claimBoxes{value: VRF_FEE * 2}(_ids(id, 99, 1), bob);
+        vm.stopPrank();
+        assertEq(before - bob.balance, VRF_FEE);
+        assertEq(contests.randomValuesRequestedAt(id), block.timestamp);
+        assertEq(contests.soldBoxesAtLock(id), 100);
+        assertEq(contests.getContestData(id).totalRewards, 100 * USDC_COST);
+        assertFalse(contests.getContestData(id).boxesCanBeClaimed);
+    }
+
     function testFillingClaimRequestsNumbersWithSpareEth() public {
         uint256 contestId = _createEthContest();
         _claimEth(alice, _ids(contestId, 0, 99));
