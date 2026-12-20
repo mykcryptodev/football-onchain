@@ -1,6 +1,6 @@
 "use client";
 
-import { sdk } from "@farcaster/miniapp-sdk";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ZERO_ADDRESS } from "thirdweb";
 import { AccountAvatar, AccountProvider, Blobbie } from "thirdweb/react";
@@ -53,7 +53,10 @@ function OwnerItem({ owner, onClick }: OwnerItemProps) {
         <AccountProvider address={owner.address} client={client}>
           <AccountAvatar
             fallbackComponent={
-              <Blobbie address={owner.address} className="size-9 rounded-full" />
+              <Blobbie
+                address={owner.address}
+                className="size-9 rounded-full"
+              />
             }
             style={{
               width: "36px",
@@ -85,6 +88,7 @@ export function BoxOwnersSection({
   );
   const contestAddress = contests[chain.id].toLowerCase();
   const { profile } = useUserProfile(selectedOwner?.address ?? null);
+  const router = useRouter();
   const selectedAvatarUrl = resolveAvatarUrl(profile?.avatar);
 
   const owners = useMemo(() => {
@@ -111,26 +115,12 @@ export function BoxOwnersSection({
     );
   }, [boxOwners, contestAddress]);
 
-  const handleViewProfile = async () => {
-    if (profile?.fid) {
-      try {
-        await sdk.actions.viewProfile({ fid: profile.fid });
-        return;
-      } catch (error) {
-        console.error("Error viewing profile:", error);
-      }
-    }
-
-    if (profile?.farcasterUsername) {
-      window.open(
-        `https://base.app/profile/${profile.farcasterUsername}`,
-        "_blank",
-        "noopener,noreferrer",
-      );
-      return;
-    }
-
-    console.warn("No Farcaster profile data available for this user");
+  // Open the BankrBall profile for the selected owner
+  const handleViewProfile = () => {
+    if (!selectedOwner) return;
+    const ownerAddress = selectedOwner.address.toLowerCase();
+    setSelectedOwner(null);
+    router.push(`/profile/${ownerAddress}`);
   };
 
   return (
@@ -189,7 +179,10 @@ export function BoxOwnersSection({
                     </AvatarFallback>
                   </Avatar>
                 ) : (
-                  <AccountProvider address={selectedOwner.address} client={client}>
+                  <AccountProvider
+                    address={selectedOwner.address}
+                    client={client}
+                  >
                     <AccountAvatar
                       fallbackComponent={
                         <Blobbie
@@ -234,17 +227,11 @@ export function BoxOwnersSection({
                   </p>
                 </div>
               )}
-              {(profile?.farcasterUsername || profile?.fid) && (
-                <div className="flex justify-end">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleViewProfile}
-                  >
-                    View Profile
-                  </Button>
-                </div>
-              )}
+              <div className="flex justify-end">
+                <Button size="sm" variant="outline" onClick={handleViewProfile}>
+                  View Profile
+                </Button>
+              </div>
               <div>
                 <h4 className="text-sm font-semibold mb-2">Boxes</h4>
                 <div className="flex flex-wrap gap-2">

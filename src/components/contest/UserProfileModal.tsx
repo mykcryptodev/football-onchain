@@ -1,6 +1,6 @@
 "use client";
 
-import { sdk } from "@farcaster/miniapp-sdk";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AccountAvatar, AccountProvider, Blobbie } from "thirdweb/react";
@@ -54,6 +54,7 @@ export function UserProfileModal({
   listing,
 }: UserProfileModalProps) {
   const [showSellForm, setShowSellForm] = useState(false);
+  const router = useRouter();
   const { releaseBoxes, isLoading: isReleasing } = useReleaseBoxes();
   const { profile, isLoading: profileLoading } = useUserProfile(address);
   // Calculate prize amounts for quarters and scoring plays
@@ -261,28 +262,11 @@ export function UserProfileModal({
     currencyAddress: prizeAmounts?.currencyAddress || currencyAddress,
   });
 
-  const handleViewProfile = async () => {
-    if (profile?.fid) {
-      try {
-        await sdk.actions.viewProfile({ fid: profile.fid });
-        onOpenChange(false);
-        return;
-      } catch (error) {
-        console.error("Error viewing profile:", error);
-      }
-    }
-
-    const farcasterUsername = profile?.farcasterUsername;
-    if (farcasterUsername) {
-      window.open(
-        `https://base.app/profile/${farcasterUsername}`,
-        "_blank",
-        "noopener,noreferrer",
-      );
-      return;
-    }
-
-    console.warn("No Farcaster profile data available for this user");
+  // Open the BankrBall profile for the box owner
+  const handleViewProfile = () => {
+    if (!address) return;
+    onOpenChange(false);
+    router.push(`/profile/${address.toLowerCase()}`);
   };
 
   // Get team colors with dark mode support - must be called before early return
@@ -388,7 +372,6 @@ export function UserProfileModal({
   const isViewerOwner =
     currentUserAddress &&
     currentUserAddress.toLowerCase() === address.toLowerCase();
-  const canViewProfile = profile?.farcasterUsername || profile?.fid;
   // Boxes can be given up for a refund until numbers are requested
   const canGiveUp =
     !!isViewerOwner &&
@@ -493,15 +476,13 @@ export function UserProfileModal({
                               : "Sell Box"}
                         </Button>
                       )}
-                      {canViewProfile && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={handleViewProfile}
-                        >
-                          View Profile
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleViewProfile}
+                      >
+                        View Profile
+                      </Button>
                     </div>
                   </div>
                 </>
