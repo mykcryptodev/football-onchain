@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis";
 
-import { chain } from "@/constants";
+import { chain, contests } from "@/constants";
 
 // Check if Redis environment variables are available
 const isRedisConfigured =
@@ -26,7 +26,7 @@ export const getPayoutTxKey = (contestId: string, chainId?: number) => {
 
 export const getContestsListCacheKey = (chainId?: number) => {
   const currentChainId = chainId || chain.id;
-  return `contests:list:${currentChainId}`;
+  return `contests:list:${currentChainId}:${contests[currentChainId]}`;
 };
 
 export const getUserProfileCacheKey = (address: string) => {

@@ -2,6 +2,7 @@
 
 import { sdk } from "@farcaster/miniapp-sdk";
 import { useState } from "react";
+import { toast } from "sonner";
 import { AccountAvatar, AccountProvider, Blobbie } from "thirdweb/react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -9,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useFormattedCurrency } from "@/hooks/useFormattedCurrency";
+import { useReleaseBoxes } from "@/hooks/useReleaseBoxes";
 import { useTeamColors } from "@/hooks/useTeamColors";
 import { useUserProfile } from "@/hooks/useUserProfile";
 import {
@@ -52,6 +54,7 @@ export function UserProfileModal({
   listing,
 }: UserProfileModalProps) {
   const [showSellForm, setShowSellForm] = useState(false);
+  const { releaseBoxes, isLoading: isReleasing } = useReleaseBoxes();
   const { profile, isLoading: profileLoading } = useUserProfile(address);
   // Calculate prize amounts for quarters and scoring plays
   const getPrizeAmounts = () => {
@@ -97,6 +100,18 @@ export function UserProfileModal({
 
   const prizeAmounts = getPrizeAmounts();
   const currencyAddress = contest?.boxCost.currency || "";
+
+  // Refund for giving up this box (the box price)
+  let boxCostWei = BigInt(0);
+  try {
+    boxCostWei = BigInt(contest?.boxCost.amount?.toString() || "0");
+  } catch {
+    // amount arrived as a float string; the label falls back to the empty value
+  }
+  const { formattedValue: boxCostFormatted } = useFormattedCurrency({
+    amount: boxCostWei,
+    currencyAddress,
+  });
 
   // Format prize amounts (hooks must be called at top level)
   const { formattedValue: q1PrizeFormatted, isLoading: q1PrizeLoading } =
@@ -374,6 +389,25 @@ export function UserProfileModal({
     currentUserAddress &&
     currentUserAddress.toLowerCase() === address.toLowerCase();
   const canViewProfile = profile?.farcasterUsername || profile?.fid;
+  // Boxes can be given up for a refund until numbers are requested
+  const canGiveUp =
+    !!isViewerOwner &&
+    !!contest?.boxesCanBeClaimed &&
+    !contest?.randomValuesSet &&
+    boxTokenId !== null &&
+    boxTokenId !== undefined;
+
+  const handleGiveUp = async () => {
+    if (!contest || boxTokenId === null || boxTokenId === undefined) return;
+    try {
+      await releaseBoxes(contest.id, [boxTokenId]);
+      toast.success("Box given up. Your refund is on its way.");
+      onOpenChange(false);
+    } catch (error) {
+      console.error("Failed to give up box:", error);
+      toast.error("Could not give up the box. Please try again.");
+    }
+  };
   const isForSale = listing !== undefined && listing !== null;
 
   return (
@@ -434,6 +468,18 @@ export function UserProfileModal({
                       </div>
                     )}
                     <div className="mt-2 flex justify-end gap-2">
+                      {canGiveUp && (
+                        <Button
+                          disabled={isReleasing}
+                          size="sm"
+                          variant="destructive"
+                          onClick={handleGiveUp}
+                        >
+                          {isReleasing
+                            ? "Giving up..."
+                            : `Give up box (refund ${boxCostFormatted})`}
+                        </Button>
+                      )}
                       {isViewerOwner && (
                         <Button
                           size="sm"

@@ -66,8 +66,15 @@ async function findActiveGames(): Promise<ActiveGames> {
     functionName: "contestIdCounter",
   })) as bigint;
 
+  // This deployment's ids start after the contests of the previous one
+  const firstContestId = (await publicClient.readContract({
+    address: contestsAddress,
+    abi: contestsAbi,
+    functionName: "firstContestId",
+  })) as bigint;
+
   const squaresReads = [];
-  for (let id = 1n; id < contestCount; id++) {
+  for (let id = firstContestId; id < contestCount; id++) {
     squaresReads.push({
       address: contestsAddress,
       abi: contestsAbi,
@@ -160,9 +167,7 @@ export async function syncGameScore(
   // Layout: (uint8, uint256, uint8, bool, uint8, uint256, uint256)
   const { decodeAbiParameters, parseAbiParameters } = await import("viem");
   const decoded = decodeAbiParameters(
-    parseAbiParameters(
-      "uint8, uint256, uint8, bool, uint8, uint256, uint256",
-    ),
+    parseAbiParameters("uint8, uint256, uint8, bool, uint8, uint256, uint256"),
     payload,
   );
   const [, , qComplete, gameCompleted, , packedScores, packedDigits] = decoded;

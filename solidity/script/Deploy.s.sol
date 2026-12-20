@@ -128,14 +128,15 @@ contract Deploy is Script {
             boxes,                      // boxes contract
             gameScoreOracle,           // gameScoreOracle contract
             contestsReader,            // contestsReader contract
-            randomNumbers              // randomNumbers contract
+            randomNumbers,             // randomNumbers contract
+            0                          // firstContestId (fresh stack)
         );
         console.log("Contests deployed at:", address(contests));
         console.log("");
 
         // 8. Deploy PickemNFT contract
         console.log("Deploying PickemNFT contract...");
-        pickemNFT = new PickemNFT("NFL Pickem 2025", "PICKEM");
+        pickemNFT = new PickemNFT("NFL Pickem", "PICKEM");
         console.log("PickemNFT deployed at:", address(pickemNFT));
         console.log("");
 
@@ -248,7 +249,8 @@ contract Deploy is Script {
             address(boxes),
             address(gameScoreOracle),
             address(contestsReader),
-            address(randomNumbers)
+            address(randomNumbers),
+            uint256(0)
         ));
         _verifyContract("Contests", address(contests), contestsArgs, apiKey, verifierUrl);
 
@@ -344,7 +346,8 @@ contract Deploy is Script {
             address(boxes),
             address(gameScoreOracle),
             address(contestsReader),
-            address(randomNumbers)
+            address(randomNumbers),
+            uint256(0)
         ));
         _printVerificationCommand("Contests", address(contests), contestsArgs, verifierUrl);
     }
@@ -444,7 +447,7 @@ contract Deploy is Script {
         uint256 pickemNFTGas = _estimateContractGas(
             "PickemNFT",
             type(PickemNFT).creationCode,
-            abi.encode("NFL Pickem 2025", "PICKEM")
+            abi.encode("NFL Pickem", "PICKEM")
         );
         totalGasEstimate += pickemNFTGas;
 

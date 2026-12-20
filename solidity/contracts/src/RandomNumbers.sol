@@ -20,7 +20,8 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
 
     // VRF configuration
     uint32 public constant CALLBACK_GAS_LIMIT = 250_000;
-    uint16 public constant REQUEST_CONFIRMATIONS = 3;
+    // Base produces a block every 2 seconds; 10 confirmations is about 20 seconds
+    uint16 public constant REQUEST_CONFIRMATIONS = 10;
     uint32 public constant NUM_WORDS = 2; // We need 2 random numbers for rows and cols
 
     // Contests contract reference
@@ -29,8 +30,13 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
     // Base network gas oracle
     IGasOracle public constant GAS_ORACLE = IGasOracle(0x420000000000000000000000000000000000000F);
 
-    // Mapping to track VRF requests
-    mapping(uint256 requestId => uint256 contestId) private vrfRequests;
+    // Mapping to track VRF requests (contest id + 1, so 0 means unknown request)
+    mapping(uint256 requestId => uint256 contestIdPlusOne) private vrfRequests;
+
+    mapping(uint256 contestId => uint256 requestId) public latestRequest;
+
+    // off-chain price quotes are padded by this percentage; any excess is refunded
+    uint256 public constant QUOTE_BUFFER_PERCENT = 50;
 
     error InsufficientPayment();
     error OnlyContests();
@@ -72,21 +78,27 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
             extraArgs
         );
 
-        // Refund excess payment
+        vrfRequests[requestId] = contestId + 1;
+        latestRequest[contestId] = requestId;
+        emit RandomNumberRequested(contestId, requestId, requestPrice);
+
+        // Refund excess payment last
         if (msg.value > requestPrice) {
             (bool success, ) = payable(recipient).call{value: msg.value - requestPrice}("");
             if (!success) revert RefundFailed();
         }
-
-        vrfRequests[requestId] = contestId;
-        emit RandomNumberRequested(contestId, requestId, requestPrice);
     }
 
     function fulfillRandomWords(
         uint256 requestId,
         uint256[] memory randomWords
     ) internal override {
-        uint256 contestId = vrfRequests[requestId];
+        uint256 contestIdPlusOne = vrfRequests[requestId];
+        if (contestIdPlusOne == 0) return;
+        delete vrfRequests[requestId];
+        uint256 contestId = contestIdPlusOne - 1;
+        if (latestRequest[contestId] != requestId) return;
+        delete latestRequest[contestId];
 
         // Generate shuffled scores using the random words
         uint8[] memory rows = _shuffleScores(randomWords[0]);
@@ -101,7 +113,8 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
     ) internal view returns(uint8[] memory shuffledScores) {
         shuffledScores = defaultScores;
         for (uint8 i = 0; i < 10;) {
-            uint256 n = i + uint256(keccak256(abi.encodePacked(randomNumber))) % (10 - i);
+            // hash the index in so every swap uses an independent value
+            uint256 n = i + uint256(keccak256(abi.encode(randomNumber, i))) % (10 - i);
             uint8 temp = shuffledScores[n];
             shuffledScores[n] = shuffledScores[i];
             shuffledScores[i] = temp;
@@ -112,8 +125,10 @@ contract RandomNumbers is VRFV2PlusWrapperConsumerBase, ConfirmedOwner {
 
     // Function to estimate the cost of requesting randomness using current network gas price
     function estimateRequestPrice() external view returns (uint256) {
+        // the predeploy reports the base fee without the priority fee, so pad the quote
         uint256 currentGasPrice = GAS_ORACLE.gasPrice();
-        return i_vrfV2PlusWrapper.estimateRequestPriceNative(CALLBACK_GAS_LIMIT, NUM_WORDS, currentGasPrice);
+        uint256 price = i_vrfV2PlusWrapper.estimateRequestPriceNative(CALLBACK_GAS_LIMIT, NUM_WORDS, currentGasPrice);
+        return price + price * QUOTE_BUFFER_PERCENT / 100;
     }
 
     // Function to estimate the cost of requesting randomness with custom gas price

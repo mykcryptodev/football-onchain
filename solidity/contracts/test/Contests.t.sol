@@ -62,7 +62,8 @@ contract ContestsTest is Test {
             boxes,
             gameScoreOracle,
             contestsManager,
-            randomNumbers
+            randomNumbers,
+            0
         );
 
         // Set the Contests contract address in Boxes and RandomNumbers
@@ -71,6 +72,9 @@ contract ContestsTest is Test {
 
         // Set the Contests contract address in ContestsManager
         contestsManager.setContestStorage(address(contests));
+
+        contests.setApprovedStrategy(address(quartersOnlyStrategy), true);
+        contests.setApprovedStrategy(address(scoreChangesStrategy), true);
 
         // Create and fund a subscription
         uint64 subId = dummyVRF.createSubscription();
