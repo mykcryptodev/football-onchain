@@ -720,7 +720,15 @@ export function CreateContestForm() {
                         description: "Your contest has been created onchain.",
                       });
 
-                      // Invalidate the contests cache to refresh the join page
+                      // Clear the server-side browse list so the new
+                      // contest is listed immediately, then the client cache
+                      await fetch(`/api/contest/${contestId}/refresh`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ chainId: chain.id }),
+                      }).catch(error =>
+                        console.warn("Failed to refresh contest list:", error),
+                      );
                       await queryClient.invalidateQueries({
                         queryKey: queryKeys.boxesContests(),
                       });
