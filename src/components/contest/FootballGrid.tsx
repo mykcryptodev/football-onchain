@@ -9,7 +9,7 @@ import {
   useActiveAccount,
   useWalletBalance,
 } from "thirdweb/react";
-import { formatEther, formatUnits } from "viem";
+import { formatUnits } from "viem";
 
 import { WalletButton } from "@/components/navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -19,8 +19,9 @@ import { useBalanceRefresh } from "@/hooks/useBalanceRefresh";
 import { useSwapToken } from "@/hooks/useSwapToken";
 import { useTeamColors } from "@/hooks/useTeamColors";
 import { useTokenInfo } from "@/hooks/useTokenInfo";
+import { useTokenPricing } from "@/hooks/useTokenPricing";
 import { useUserProfile } from "@/hooks/useUserProfile";
-import { quoteRandomness } from "@/lib/box-claim";
+import { formatReserve, quoteRandomness } from "@/lib/box-claim";
 import { getPayoutStrategyType } from "@/lib/payout-utils";
 import { resolveAvatarUrl } from "@/lib/utils";
 import { client } from "@/providers/Thirdweb";
@@ -102,6 +103,7 @@ export function FootballGrid({
   const fillsGrid =
     selectedBoxes.length > 0 &&
     Number(contest.boxesClaimed) + selectedBoxes.length >= 100;
+  const { pricing: ethPrice } = useTokenPricing(ZERO_ADDRESS);
   const { data: reserve } = useQuery({
     queryKey: ["squares-randomness-quote", chain.id],
     queryFn: quoteRandomness,
@@ -517,9 +519,11 @@ export function FootballGrid({
               {fillsGrid && (
                 <p className="mt-2 text-sm">
                   Filling the grid requests random numbers and locks the boxes.{" "}
-                  Estimated ETH reserve:{" "}
-                  {reserve ? formatEther(reserve) : "checking…"}. Unused ETH is
-                  returned.
+                  Includes a small ETH fee for the draw:{" "}
+                  {reserve
+                    ? formatReserve(reserve, ethPrice?.priceUsd)
+                    : "checking…"}
+                  . Unused ETH is returned.
                 </p>
               )}
 
