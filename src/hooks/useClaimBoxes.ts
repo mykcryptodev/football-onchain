@@ -93,24 +93,29 @@ export function useClaimBoxes() {
         const totalCost = boxCostWei * BigInt(numBoxes);
 
         const isNative = contestData.boxCost.currency === ZERO_ADDRESS;
-        const latest = await readContract({
-          contract: contestsContract,
-          method: "getContestData",
-          params: [BigInt(contestId)],
-        });
-        const value = await claimValue(
-          Number(latest.boxesClaimed),
-          numBoxes,
-          isNative ? totalCost : 0n,
-        );
-        const claimTx = prepareContractCall({
-          contract: contestsContract,
-          method: "claimBoxes",
-          params: [tokenIds.map(id => BigInt(id)), player],
-          value,
-        });
+        const prepareClaim = async () => {
+          const latest = await readContract({
+            contract: contestsContract,
+            method: "getContestData",
+            params: [BigInt(contestId)],
+          });
+          const value = await claimValue(
+            Number(latest.boxesClaimed),
+            numBoxes,
+            isNative ? totalCost : 0n,
+          );
+          const claimTx = prepareContractCall({
+            contract: contestsContract,
+            method: "claimBoxes",
+            params: [tokenIds.map(id => BigInt(id)), player],
+            value,
+          });
+
+          return { claimTx, value };
+        };
 
         if (isNative) {
+          const { claimTx } = await prepareClaim();
           setClaimStep("Claiming…");
           await sendTransactionAsync(claimTx);
           await invalidateContestCaches(contestId.toString(), queryClient);
@@ -140,6 +145,7 @@ export function useClaimBoxes() {
 
         try {
           if (allowance >= totalCost) {
+            const { claimTx } = await prepareClaim();
             setClaimStep("Claiming…");
             await sendTransactionAsync(claimTx);
             await done();
@@ -153,6 +159,7 @@ export function useClaimBoxes() {
           });
 
           if (supportsAtomicBatch(capabilities)) {
+            const { claimTx, value } = await prepareClaim();
             try {
               const claimCall = {
                 to: contestsContract.address,
@@ -181,6 +188,7 @@ export function useClaimBoxes() {
           setClaimStep("1/2 · Approve");
           await sendTransactionAsync(approvalTx);
           setClaimStep("2/2 · Claim");
+          const { claimTx } = await prepareClaim();
           await sendTransactionAsync(claimTx);
           await done();
           return;
