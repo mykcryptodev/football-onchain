@@ -11,6 +11,7 @@ import { client } from "@/providers/Thirdweb";
 type TokenInfo = {
   address: string;
   symbol: string;
+  decimals?: number;
   chainId: number;
 };
 
@@ -26,7 +27,7 @@ type UseTokenInfoResult = {
  * Uses React Query for caching and automatic refetching.
  */
 export function useTokenInfo(tokenAddress: string): UseTokenInfoResult {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error } = useQuery<TokenInfo>({
     queryKey: ["tokens", "metadata", tokenAddress],
     queryFn: async () => {
       const isNative =
@@ -36,6 +37,7 @@ export function useTokenInfo(tokenAddress: string): UseTokenInfoResult {
         return {
           address: ZERO_ADDRESS,
           symbol: "ETH",
+          decimals: 18,
           chainId: chain.id,
         };
       }
@@ -52,6 +54,7 @@ export function useTokenInfo(tokenAddress: string): UseTokenInfoResult {
       return {
         address: tokenAddress,
         symbol: metadata.symbol,
+        decimals: metadata.decimals,
         chainId: chain.id,
       };
     },

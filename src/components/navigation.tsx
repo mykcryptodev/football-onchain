@@ -76,7 +76,7 @@ function NavigationLinks({ mobile = false }: { mobile?: boolean }) {
   );
 }
 
-export function Navigation() {
+export function WalletButton({ checkout = false }: { checkout?: boolean }) {
   const { resolvedTheme } = useTheme();
   const { tokenAddress } = useDisplayToken();
 
@@ -92,6 +92,45 @@ export function Navigation() {
     createWallet("app.phantom"),
   ];
 
+  return (
+    <ConnectButton
+      autoConnect={checkout ? false : undefined}
+      chain={chain}
+      client={client}
+      wallets={wallets}
+      appMetadata={{
+        name: appName,
+        description: appDescription,
+        logoUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "https://bankrball.com"}/icon.png`,
+      }}
+      connectButton={{
+        label: checkout ? "Log in to claim" : "Log in",
+        className: "!h-[44px] !min-w-0 !rounded-xl !px-5 !font-semibold",
+      }}
+      connectModal={{
+        title: `Log in to ${appName}`,
+        showThirdwebBranding: false,
+      }}
+      detailsButton={{
+        className: "!h-10 !border-0 !bg-transparent !p-0 !shadow-none",
+        displayBalanceToken: {
+          [chain.id]: tokenAddress || usdc[chain.id],
+        },
+      }}
+      theme={
+        resolvedTheme === "dark"
+          ? darkTheme({
+              colors: { connectedButtonBg: "var(--background)" },
+            })
+          : lightTheme({
+              colors: { connectedButtonBg: "var(--background)" },
+            })
+      }
+    />
+  );
+}
+
+export function Navigation() {
   return (
     <nav className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-xl supports-[backdrop-filter]:bg-background/90">
       <div className="mx-auto flex h-16 md:h-[4.5rem] max-w-[1400px] items-center justify-between px-4 md:px-8">
@@ -115,39 +154,7 @@ export function Navigation() {
         </div>
 
         <div className="flex items-center gap-2">
-          <ConnectButton
-            chain={chain}
-            client={client}
-            wallets={wallets}
-            appMetadata={{
-              name: appName,
-              description: appDescription,
-              logoUrl: `${process.env.NEXT_PUBLIC_APP_URL ?? "https://bankrball.com"}/icon.png`,
-            }}
-            connectButton={{
-              label: "Log in",
-              className: "!h-[44px] !min-w-0 !rounded-xl !px-5 !font-semibold",
-            }}
-            connectModal={{
-              title: `Log in to ${appName}`,
-              showThirdwebBranding: false,
-            }}
-            detailsButton={{
-              className: "!h-10 !border-0 !bg-transparent !p-0 !shadow-none",
-              displayBalanceToken: {
-                [chain.id]: tokenAddress || usdc[chain.id],
-              },
-            }}
-            theme={
-              resolvedTheme === "dark"
-                ? darkTheme({
-                    colors: { connectedButtonBg: "var(--background)" },
-                  })
-                : lightTheme({
-                    colors: { connectedButtonBg: "var(--background)" },
-                  })
-            }
-          />
+          <WalletButton />
           <ModeToggle />
         </div>
       </div>

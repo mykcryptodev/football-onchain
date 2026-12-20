@@ -14,9 +14,13 @@ import { Contest } from "./types";
 
 interface ContestHeaderProps {
   contest: Contest;
+  adminView?: boolean;
 }
 
-export function ContestHeader({ contest }: ContestHeaderProps) {
+export function ContestHeader({
+  contest,
+  adminView = false,
+}: ContestHeaderProps) {
   const { isInMiniApp } = useFarcasterContext();
 
   const handleShare = async () => {
@@ -80,7 +84,13 @@ export function ContestHeader({ contest }: ContestHeaderProps) {
             {contest.boxesCanBeClaimed ? "Active" : "Closed"}
           </Badge>
         </div>
-        <div className="grid shrink-0 grid-cols-3 gap-2">
+        <div
+          className={
+            adminView
+              ? "grid shrink-0 grid-cols-2 gap-2"
+              : "grid shrink-0 grid-cols-3 gap-2"
+          }
+        >
           <Button
             className="h-11"
             size="sm"
@@ -96,12 +106,14 @@ export function ContestHeader({ contest }: ContestHeaderProps) {
               FAQ
             </Link>
           </Button>
-          <Button asChild className="h-11" size="sm" variant="outline">
-            <Link href={`/contests/${contest.id}/admin`}>
-              <Cog className="h-4 w-4" />
-              Admin
-            </Link>
-          </Button>
+          {!adminView && (
+            <Button asChild className="h-11" size="sm" variant="outline">
+              <Link href={`/contests/${contest.id}/admin`}>
+                <Cog className="h-4 w-4" />
+                Admin
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
       {contest.description && (

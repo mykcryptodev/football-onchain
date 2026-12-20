@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { getContract, prepareContractCall } from "thirdweb";
-import { useActiveAccount, useSendTransaction } from "thirdweb/react";
+import { useActiveAccount, useSendAndConfirmTransaction } from "thirdweb/react";
 
 import { chain, contests, randomNumbers } from "@/constants";
 import { abi as contestsAbi } from "@/constants/abis/contests";
@@ -12,7 +12,7 @@ export function useRandomNumbers() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const account = useActiveAccount();
-  const { mutate: sendTransaction } = useSendTransaction();
+  const { mutateAsync: sendTransaction } = useSendAndConfirmTransaction();
 
   const contestsContract = getContract({
     client,
@@ -52,13 +52,7 @@ export function useRandomNumbers() {
         value: paddedRequestPrice,
       });
 
-      const result = sendTransaction(transaction, {
-        onError: error => {
-          console.error("Error requesting random numbers:", error);
-        },
-      });
-
-      return result;
+      return await sendTransaction(transaction);
     } catch (err) {
       console.error("Error requesting random numbers:", err);
       setError(err as Error);

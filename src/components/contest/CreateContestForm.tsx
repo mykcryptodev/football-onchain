@@ -2,9 +2,10 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { memo, useCallback, useEffect, useState } from "react";
+import { type Control, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import {
   getContract,
@@ -13,6 +14,7 @@ import {
   ZERO_ADDRESS,
 } from "thirdweb";
 import { TokenIcon, TokenProvider, TransactionButton } from "thirdweb/react";
+import { formatUnits } from "viem";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
@@ -66,78 +68,158 @@ type CurrentWeekResponse = {
 };
 
 // Form validation schema
-const createContestSchema = z.object({
-  title: z
-    .string()
-    .min(3, {
-      message: "Contest title must be at least 3 characters.",
-    })
-    .max(100, {
-      message: "Contest title must not exceed 100 characters.",
+const maxWeeksBySeason = { "1": 4, "2": 18, "3": 5 };
+const createContestSchema = (decimals: number) =>
+  z.object({
+    title: z
+      .string()
+      .trim()
+      .min(3, {
+        message: "Contest title must be at least 3 characters.",
+      })
+      .max(100, {
+        message: "Contest title must not exceed 100 characters.",
+      })
+      .refine(
+        value => new TextEncoder().encode(value).length <= 100,
+        "Shorten the title. Some characters use more than one byte.",
+      ),
+    description: z
+      .string()
+      .trim()
+      .min(10, {
+        message: "Description must be at least 10 characters.",
+      })
+      .max(500, {
+        message: "Description must not exceed 500 characters.",
+      }),
+    seasonType: z.enum(["1", "2", "3"], {
+      message: "Please select a season type.",
     }),
-  description: z
-    .string()
-    .min(10, {
-      message: "Description must be at least 10 characters.",
-    })
-    .max(500, {
-      message: "Description must not exceed 500 characters.",
+    week: z.string().min(1, {
+      message: "Please select a week.",
     }),
-  seasonType: z.enum(["1", "2", "3"], {
-    message: "Please select a season type.",
-  }),
-  week: z.string().min(1, {
-    message: "Please select a week.",
-  }),
-  gameId: z.string().min(1, {
-    message: "Please select a game.",
-  }),
-  boxCost: z.string().refine(
-    val => {
-      const num = parseFloat(val);
-      return !isNaN(num) && num > 0;
-    },
-    {
-      message: "Box cost must be a positive number.",
-    },
-  ),
-  currency: z.string().min(1, {
-    message: "Please select a currency.",
-  }),
-  maxParticipants: z.string().refine(
-    val => {
-      const num = parseInt(val);
-      return !isNaN(num) && num >= 10 && num <= 100;
-    },
-    {
-      message: "Max participants must be between 10 and 100.",
-    },
-  ),
-  payoutStrategy: z.enum(
-    Object.values(PayoutStrategyType) as [string, ...string[]],
-    {
-      message: "Please select a payout strategy.",
-    },
-  ),
+    gameId: z.string().min(1, {
+      message: "Please select a game.",
+    }),
+    boxCost: z
+      .string()
+      .refine(
+        value =>
+          /^(?:\d+\.?\d*|\.\d+)$/.test(value) &&
+          Number.isFinite(Number(value)) &&
+          Number(value) > 0,
+        "Enter a positive cost per square.",
+      )
+      .refine(
+        value => (value.split(".")[1]?.length ?? 0) <= decimals,
+        "Use at most " + decimals + " decimal places for this token.",
+      ),
+    currency: z.string().min(1, {
+      message: "Please select a currency.",
+    }),
+    maxParticipants: z.string().refine(
+      val => {
+        const num = parseInt(val);
+        return !isNaN(num) && num >= 10 && num <= 100;
+      },
+      {
+        message: "Max participants must be between 10 and 100.",
+      },
+    ),
+    payoutStrategy: z.enum(
+      Object.values(PayoutStrategyType) as [string, ...string[]],
+      {
+        message: "Please select a payout strategy.",
+      },
+    ),
+  });
+
+type CreateContestFormValues = z.infer<ReturnType<typeof createContestSchema>>;
+
+const CurrencyIcon = memo(function CurrencyIcon({
+  selectedToken,
+}: {
+  selectedToken: Token;
+}) {
+  return (
+    <TokenProvider
+      address={selectedToken.address}
+      chain={chain}
+      client={client}
+    >
+      <TokenIcon
+        className="size-6 flex-shrink-0"
+        iconResolver={async () => await resolveTokenIcon(selectedToken)}
+      />
+    </TokenProvider>
+  );
 });
 
-type CreateContestFormValues = z.infer<typeof createContestSchema>;
+function GridTotal({
+  control,
+  token,
+}: {
+  control: Control<CreateContestFormValues>;
+  token: Token | null;
+}) {
+  const cost = useWatch({ control, name: "boxCost" });
+  const valid =
+    token &&
+    createContestSchema(token.decimals).shape.boxCost.safeParse(cost).success;
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-muted px-3 py-3 text-sm">
+      <span className="shrink-0 text-muted-foreground">
+        100 boxes · before fees
+      </span>
+      <strong
+        key={cost}
+        className="selection-total text-right tabular-nums [overflow-wrap:anywhere]"
+      >
+        {valid
+          ? formatUnits(toUnits(cost, token.decimals) * 100n, token.decimals) +
+            " " +
+            token.symbol
+          : "—"}
+      </strong>
+    </div>
+  );
+}
+
+function CostEstimate({
+  control,
+  token,
+}: {
+  control: Control<CreateContestFormValues>;
+  token: Token | null;
+}) {
+  const cost = useWatch({ control, name: "boxCost" });
+  const usd = Number(cost) * (token?.priceUsd ?? 0);
+  return (
+    <FormDescription className="text-xs tabular-nums">
+      {usd > 0 && Number.isFinite(usd)
+        ? usd < 0.01
+          ? "Under $0.01 USD"
+          : "≈ $" + usd.toFixed(2) + " USD"
+        : "Per square"}
+    </FormDescription>
+  );
+}
 
 export function CreateContestForm() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [, setCurrentWeek] = useState<CurrentWeekResponse | null>(null);
-  const [usdEstimation, setUsdEstimation] = useState<string>("");
   const [tokenPickerOpen, setTokenPickerOpen] = useState(false);
   const [selectedToken, setSelectedToken] = useState<Token | null>(null);
   const { tokens, fetchTokens } = useTokens();
 
   const form = useForm<CreateContestFormValues>({
-    resolver: zodResolver(createContestSchema),
+    resolver: zodResolver(createContestSchema(selectedToken?.decimals ?? 18)),
+    mode: "onChange",
     defaultValues: {
       title: "",
       description: "",
-      seasonType: "3", // Post season
+      seasonType: "2",
       week: "",
       gameId: "",
       boxCost: "",
@@ -147,13 +229,30 @@ export function CreateContestForm() {
     },
   });
 
+  useEffect(() => {
+    if (selectedToken && form.getValues("boxCost"))
+      void form.trigger("boxCost");
+  }, [selectedToken, form]);
+
+  function resetContest() {
+    form.reset({
+      ...form.formState.defaultValues,
+      seasonType: form.getValues("seasonType"),
+      week: form.getValues("week"),
+    });
+    if (selectedToken) form.setValue("currency", selectedToken.address);
+  }
+
   // Watch for changes in season type or week
   const seasonType = form.watch("seasonType");
   const week = form.watch("week");
-  const boxCost = form.watch("boxCost");
 
   // Use the new useNFLGames hook
-  const { games, isLoading: loadingGames } = useNFLGames(seasonType, week);
+  const {
+    games,
+    isLoading: loadingGames,
+    error: gamesError,
+  } = useNFLGames(seasonType, week);
 
   // Store contract instance in state so we can use it for event parsing
   const [contestContract] = useState(() =>
@@ -167,17 +266,11 @@ export function CreateContestForm() {
   );
 
   const createContestCreationTx = useCallback(async () => {
-    const formData = form.getValues();
-
-    // Validate form data
-    if (
-      !formData.gameId ||
-      !formData.title ||
-      !formData.description ||
-      !formData.boxCost
-    ) {
-      throw new Error("Please fill in all required fields");
-    }
+    if (!(await form.trigger(undefined, { shouldFocus: true })))
+      throw new Error("Check the highlighted contest details.");
+    const formData = createContestSchema(selectedToken?.decimals ?? 18).parse(
+      form.getValues(),
+    );
 
     // Use the selected token
     if (!selectedToken) {
@@ -215,18 +308,25 @@ export function CreateContestForm() {
 
   // Fetch current week/season on component mount
   useEffect(() => {
+    let active = true;
     const fetchCurrentWeek = async () => {
       try {
         const response = await fetch("/api/games/current");
         if (response.ok) {
           const data: CurrentWeekResponse = await response.json();
-          setCurrentWeek(data);
-          // Set default values
-          form.setValue(
-            "seasonType",
-            data.season.toString() as "1" | "2" | "3",
-          );
-          form.setValue("week", data.week.toString());
+          const season = String(data.season);
+          if (
+            !active ||
+            form.getValues("week") ||
+            form.getFieldState("seasonType").isDirty ||
+            (season !== "1" && season !== "2" && season !== "3") ||
+            !Number.isInteger(data.week) ||
+            data.week < 1 ||
+            data.week > maxWeeksBySeason[season]
+          )
+            return;
+          form.setValue("seasonType", season);
+          form.setValue("week", String(data.week), { shouldValidate: true });
         }
       } catch (error) {
         console.error("Error fetching current week:", error);
@@ -238,6 +338,9 @@ export function CreateContestForm() {
       console.error("Error fetching tokens:", error);
       toast.error("Error fetching tokens");
     });
+    return () => {
+      active = false;
+    };
   }, [form, fetchTokens]);
 
   // Set default currency to USDC when tokens are loaded
@@ -248,59 +351,26 @@ export function CreateContestForm() {
       );
       if (usdcToken) {
         setSelectedToken(usdcToken);
-        form.setValue("currency", usdcToken.address);
+        form.setValue("currency", usdcToken.address, { shouldValidate: true });
       }
     }
   }, [tokens, selectedToken, form]);
 
-  // Calculate USD estimation
-  const calculateUsdEstimation = useCallback(() => {
-    if (!boxCost || !selectedToken || !selectedToken.priceUsd) {
-      setUsdEstimation("");
-      return;
-    }
-
-    const cost = parseFloat(boxCost);
-    if (isNaN(cost) || cost <= 0) {
-      setUsdEstimation("");
-      return;
-    }
-
-    const usdValue = cost * selectedToken.priceUsd;
-    setUsdEstimation(`≈ $${usdValue.toFixed(2)} USD`);
-  }, [boxCost, selectedToken]);
-
-  // Update USD estimation when box cost or currency changes
-  useEffect(() => {
-    calculateUsdEstimation();
-  }, [calculateUsdEstimation]);
-
-  // Reset game selection when season/week changes
-  useEffect(() => {
-    if (seasonType && week) {
-      form.setValue("gameId", "");
-    }
-  }, [seasonType, week, form]);
-
-  function onSubmit() {
-    // This function is now handled by the TransactionButton
-    // The form validation will still work, but the actual submission
-    // is handled by the createContestCreationTx function
-    console.log("Form validated successfully");
-  }
-
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="px-4 sm:px-6">
         <CardTitle>Contest Details</CardTitle>
-        <CardDescription>
-          Fill out the information below to create your football squares
-          contest.
-        </CardDescription>
+        <CardDescription>All fields are required.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-4 sm:px-6">
         <Form {...form}>
-          <form className="space-y-6" onSubmit={form.handleSubmit(onSubmit)}>
+          <form
+            className="space-y-6"
+            onSubmit={event => {
+              event.preventDefault();
+              void form.trigger(undefined, { shouldFocus: true });
+            }}
+          >
             {/* Contest Title */}
             <FormField
               control={form.control}
@@ -309,10 +379,15 @@ export function CreateContestForm() {
                 <FormItem>
                   <FormLabel>Contest Title</FormLabel>
                   <FormControl>
-                    <Input placeholder="Super Bowl 2024 Squares" {...field} />
+                    <Input
+                      className="h-11"
+                      maxLength={100}
+                      placeholder="Sunday night squares"
+                      {...field}
+                    />
                   </FormControl>
                   <FormDescription className="text-xs">
-                    Give your contest a memorable name.
+                    3–100 characters.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -328,13 +403,14 @@ export function CreateContestForm() {
                   <FormLabel>Description</FormLabel>
                   <FormControl>
                     <Textarea
-                      className="min-h-[100px]"
-                      placeholder="Join our Super Bowl squares pool! Winner takes all for each quarter."
+                      className="min-h-24"
+                      maxLength={500}
+                      placeholder="Share the rules for your pool…"
                       {...field}
                     />
                   </FormControl>
                   <FormDescription className="text-xs">
-                    Contest rules and special instructions.
+                    10–500 characters.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -342,7 +418,7 @@ export function CreateContestForm() {
             />
 
             {/* Season Type, Week, and Game Selection */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-3">
               {/* Season Type */}
               <FormField
                 control={form.control}
@@ -351,11 +427,16 @@ export function CreateContestForm() {
                   <FormItem>
                     <FormLabel>Season Type</FormLabel>
                     <Select
-                      defaultValue={field.value}
-                      onValueChange={field.onChange}
+                      value={field.value}
+                      onValueChange={value => {
+                        if (!value || value === field.value) return;
+                        field.onChange(value);
+                        form.setValue("week", "");
+                        form.setValue("gameId", "");
+                      }}
                     >
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className="w-full min-w-0 min-h-11 text-left whitespace-normal">
                           <SelectValue placeholder="Select season type" />
                         </SelectTrigger>
                       </FormControl>
@@ -365,9 +446,7 @@ export function CreateContestForm() {
                         <SelectItem value="3">Postseason</SelectItem>
                       </SelectContent>
                     </Select>
-                    <FormDescription className="text-xs">
-                      Choose the season type.
-                    </FormDescription>
+
                     <FormMessage />
                   </FormItem>
                 )}
@@ -378,24 +457,7 @@ export function CreateContestForm() {
                 control={form.control}
                 name="week"
                 render={({ field }) => {
-                  const weeksInRegularSeason = 18;
-                  const weeksInPreseason = 4;
-                  const weeksInPostseason = 5;
-
-                  const getMaxWeeks = () => {
-                    switch (seasonType) {
-                      case "1":
-                        return weeksInPreseason;
-                      case "2":
-                        return weeksInRegularSeason;
-                      case "3":
-                        return weeksInPostseason;
-                      default:
-                        return weeksInRegularSeason;
-                    }
-                  };
-
-                  const maxWeeks = getMaxWeeks();
+                  const maxWeeks = maxWeeksBySeason[seasonType];
                   const weekOptions = Array.from(
                     { length: maxWeeks },
                     (_, i) => i + 1,
@@ -406,10 +468,14 @@ export function CreateContestForm() {
                       <FormLabel>Week</FormLabel>
                       <Select
                         value={field.value}
-                        onValueChange={field.onChange}
+                        onValueChange={value => {
+                          if (!value || value === field.value) return;
+                          field.onChange(value);
+                          form.setValue("gameId", "");
+                        }}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className="w-full min-w-0 min-h-11 text-left whitespace-normal">
                             <SelectValue placeholder="Select week" />
                           </SelectTrigger>
                         </FormControl>
@@ -421,9 +487,7 @@ export function CreateContestForm() {
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription className="text-xs">
-                        Choose the week number.
-                      </FormDescription>
+
                       <FormMessage />
                     </FormItem>
                   );
@@ -435,7 +499,7 @@ export function CreateContestForm() {
                 control={form.control}
                 name="gameId"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="col-span-full">
                     <FormLabel>Game</FormLabel>
                     <Select
                       disabled={loadingGames || games.length === 0}
@@ -443,14 +507,18 @@ export function CreateContestForm() {
                       onValueChange={field.onChange}
                     >
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className="w-full min-w-0 min-h-11 text-left whitespace-normal">
                           <SelectValue
                             placeholder={
-                              loadingGames
-                                ? "Loading games..."
-                                : games.length === 0
-                                  ? "No games available"
-                                  : "Select a game"
+                              !week
+                                ? "Choose a week first"
+                                : gamesError
+                                  ? "Unable to load games"
+                                  : loadingGames
+                                    ? "Loading games..."
+                                    : games.length === 0
+                                      ? "No games available"
+                                      : "Select a game"
                             }
                           >
                             {field.value &&
@@ -478,7 +546,7 @@ export function CreateContestForm() {
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        {games
+                        {[...games]
                           .sort(
                             (a, b) =>
                               new Date(a.date).getTime() -
@@ -534,16 +602,14 @@ export function CreateContestForm() {
                           })}
                       </SelectContent>
                     </Select>
-                    <FormDescription className="text-xs">
-                      Select the game.
-                    </FormDescription>
+
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-2 gap-3 items-start">
               {/* Box Cost */}
               <FormField
                 control={form.control}
@@ -553,21 +619,16 @@ export function CreateContestForm() {
                     <FormLabel>Box Cost</FormLabel>
                     <FormControl>
                       <Input
-                        min="0"
+                        className="h-11 tabular-nums"
+                        inputMode="decimal"
                         placeholder="10.00"
-                        step="0.01"
-                        type="number"
                         {...field}
                       />
                     </FormControl>
-                    <FormDescription className="text-xs">
-                      Cost per square.
-                      {usdEstimation && (
-                        <span className="ml-2 font-medium text-blue-600">
-                          {usdEstimation}
-                        </span>
-                      )}
-                    </FormDescription>
+                    <CostEstimate
+                      control={form.control}
+                      token={selectedToken}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
@@ -582,49 +643,32 @@ export function CreateContestForm() {
                     <FormLabel>Currency</FormLabel>
                     <FormControl>
                       <Button
-                        className="w-full justify-start h-10"
+                        className="w-full min-w-0 justify-between h-11 px-2"
                         type="button"
                         variant="outline"
                         onClick={() => setTokenPickerOpen(true)}
                       >
                         {selectedToken ? (
-                          <div className="flex items-center gap-2">
-                            <TokenProvider
-                              address={selectedToken.address}
-                              chain={chain}
-                              client={client}
-                            >
-                              <TokenIcon
-                                className="size-6 flex-shrink-0"
-                                iconResolver={async () =>
-                                  await resolveTokenIcon(selectedToken)
-                                }
-                              />
-                            </TokenProvider>
-                            <div className="flex flex-col items-start text-left min-w-0 flex-1">
-                              <span className="font-medium text-sm">
-                                {selectedToken.symbol}
-                              </span>
-                              <span className="text-muted-foreground text-xs truncate">
-                                {selectedToken.name}
-                              </span>
-                            </div>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <CurrencyIcon selectedToken={selectedToken} />
+                            <span className="truncate">
+                              {selectedToken.symbol}
+                            </span>
                           </div>
                         ) : (
-                          <span className="text-muted-foreground">
-                            Select currency
-                          </span>
+                          <span className="text-muted-foreground">Select</span>
                         )}
+                        <ChevronDown className="size-4 shrink-0" />
                       </Button>
                     </FormControl>
-                    <FormDescription className="text-xs">
-                      Payment currency.
-                    </FormDescription>
+
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
+
+            <GridTotal control={form.control} token={selectedToken} />
 
             {/* Payout Strategy Selection */}
             <FormField
@@ -633,13 +677,14 @@ export function CreateContestForm() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Payout Strategy</FormLabel>
-                  <Select
-                    defaultValue={field.value}
-                    onValueChange={field.onChange}
-                  >
+                  <Select value={field.value} onValueChange={field.onChange}>
                     <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select payout strategy" />
+                      <SelectTrigger className="w-full min-w-0 min-h-11 text-left whitespace-normal">
+                        <SelectValue>
+                          {field.value === PayoutStrategyType.QUARTERS_ONLY
+                            ? "Quarters Only"
+                            : "Score Changes + Quarters"}
+                        </SelectValue>
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
@@ -664,30 +709,26 @@ export function CreateContestForm() {
                     </SelectContent>
                   </Select>
                   <FormDescription className="text-xs">
-                    <div className="space-y-1">
-                      <div>
-                        <strong>Quarters Only:</strong> Pay out only at the end
-                        of each quarter. Winners can claim immediately after
-                        each quarter.
-                      </div>
-                      <div>
-                        <strong>Score Changes + Quarters:</strong> Pay out for
-                        every score change plus quarters. All payouts happen
-                        only after the game is completely finished.
-                      </div>
-                    </div>
+                    {field.value === PayoutStrategyType.QUARTERS_ONLY
+                      ? "Claim after each quarter: Q1 15%, Q2 20%, Q3 15%, Q4 50%."
+                      : "Half goes to score changes and half to quarters. Claim after the game ends."}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
             />
 
-            <div className="flex justify-end space-x-4">
-              <Button type="button" variant="outline">
+            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <Button
+                className="h-11"
+                type="button"
+                variant="outline"
+                onClick={() => router.push("/join")}
+              >
                 Cancel
               </Button>
               <TransactionButton
-                className="!size-9"
+                className="!min-h-11 !w-full sm:!w-auto !bg-primary !text-primary-foreground !font-semibold"
                 transaction={createContestCreationTx}
                 onError={error => {
                   toast.error("Failed to create contest", {
@@ -734,7 +775,7 @@ export function CreateContestForm() {
                       });
 
                       // Reset form
-                      form.reset();
+                      resetContest();
 
                       // Redirect to the new contest page
                       router.push(`/contest/${contestId}`);
@@ -745,7 +786,7 @@ export function CreateContestForm() {
                         contractLogs,
                       );
                       toast.success("Contest created successfully!");
-                      form.reset();
+                      resetContest();
                     }
                   } catch (error) {
                     console.error(
@@ -753,7 +794,7 @@ export function CreateContestForm() {
                       error,
                     );
                     toast.success("Contest created successfully!");
-                    form.reset();
+                    resetContest();
                   }
                 }}
               >
@@ -771,7 +812,7 @@ export function CreateContestForm() {
         onOpenChange={setTokenPickerOpen}
         onTokenSelect={token => {
           setSelectedToken(token);
-          form.setValue("currency", token.address);
+          form.setValue("currency", token.address, { shouldValidate: true });
         }}
       />
     </Card>
