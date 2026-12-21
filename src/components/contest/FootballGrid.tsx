@@ -47,6 +47,8 @@ interface FootballGridProps {
   onClaimBoxes?: () => void;
   claimStep: string | null;
   listings?: Map<number, OpenSeaListing>;
+  /** Square holding the prize in play, marked on the board. */
+  holding?: number | null;
 }
 
 function ClaimedBoxAvatar({ owner }: { owner: string }) {
@@ -97,6 +99,7 @@ export function FootballGrid({
   onClaimBoxes,
   claimStep,
   listings,
+  holding = null,
 }: FootballGridProps) {
   const isClaimingBoxes = claimStep !== null;
   const [fitBoard, setFitBoard] = useState(true);
@@ -412,16 +415,19 @@ export function FootballGrid({
                     ? "border-emerald-400 dark:border-emerald-500"
                     : "border-border";
 
-                  const ringStyle = isForSale
-                    ? "ring-2 ring-amber-400/80"
-                    : isMyBox
-                      ? "ring-2 ring-sky-400/80"
-                      : "";
+                  const isHolding = holding === boxPosition;
+                  const ringStyle = isHolding
+                    ? "z-[2] ring-4 ring-primary"
+                    : isForSale
+                      ? "ring-2 ring-amber-400/80"
+                      : isMyBox
+                        ? "ring-2 ring-sky-400/80"
+                        : "";
 
                   return (
                     <button
                       key={col}
-                      aria-label={`Square ${boxPosition}${isMyBox ? ", yours" : isClaimedByUser ? ", claimed" : ""}${isForSale ? ", for sale" : ""}${isWinner ? ", winner" : ""}`}
+                      aria-label={`Square ${boxPosition}${isMyBox ? ", yours" : isClaimedByUser ? ", claimed" : ""}${isForSale ? ", for sale" : ""}${isWinner ? ", winner" : ""}${isHolding ? ", winning now" : ""}`}
                       type="button"
                       aria-pressed={
                         !isClaimedByUser && contest.boxesCanBeClaimed

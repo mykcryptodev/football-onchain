@@ -13,9 +13,13 @@ import {
   ContestHeader,
   ContestStats,
   FootballGrid,
-  GameScores,
-  PayoutsCard,
+  NextScore,
+  PrizeTimeline,
+  QuickPick,
+  Scoreboard,
+  usePrizeFormat,
   UserProfileModal,
+  WinningNow,
 } from "@/components/contest";
 import { chain, contests } from "@/constants";
 import { isMiniAppAdded } from "@/hooks/useAddMiniApp";
@@ -24,6 +28,18 @@ import { useClaimBoxes } from "@/hooks/useClaimBoxes";
 import { useContestData } from "@/hooks/useContestData";
 import { useFarcasterContext } from "@/hooks/useFarcasterContext";
 import { useGameDetails } from "@/hooks/useGameDetails";
+import { getPayoutStrategyType } from "@/lib/payout-utils";
+import {
+  buildTimeline,
+  currentPrize,
+  currentScore,
+  isFinal,
+  isLive,
+  type PrizePeriod,
+  resizeSelection,
+  squareAt,
+  squareOwner,
+} from "@/lib/squares-game";
 import { claimErrorMessage } from "@/lib/wallet-batching";
 
 export default function ContestPage() {
@@ -61,6 +77,8 @@ export default function ContestPage() {
 
   // Check if user is in mini app
   const { isInMiniApp } = useFarcasterContext();
+
+  const formatPrize = usePrizeFormat(contest?.boxCost.currency ?? ZERO_ADDRESS);
 
   const handleBoxClick = (boxPosition: number) => {
     if (!contest?.boxesCanBeClaimed) return;
@@ -210,23 +228,106 @@ export default function ContestPage() {
     );
   }
 
+  const unsoldOwners = [ZERO_ADDRESS, contests[chain.id]];
+  const ownerAt = (position: number | null) =>
+    squareOwner(contest.id, boxOwners, position, unsoldOwners);
+  const openSquare = (position: number) => {
+    const owner = ownerAt(position);
+    if (owner) handleClaimedBoxClick(owner, contest.id * 100 + position);
+  };
+  const openBoxes = contest.boxesCanBeClaimed
+    ? boxOwners
+        .map(({ tokenId }) => tokenId % 100)
+        .filter(position => ownerAt(position) === null)
+    : [];
+
+  const score = currentScore(gameScore);
+  const live = isLive(gameScore);
+  const final = isFinal(gameScore);
+  const prizePeriod: PrizePeriod | null = final ? 4 : currentPrize(gameScore);
+  const holding = score && squareAt(contest, score);
+  const events = buildTimeline(
+    contest.totalRewards,
+    getPayoutStrategyType(contest.payoutStrategy),
+    gameScore,
+  );
+  const holdingAmount = events.find(
+    event => event.id === `prize-${prizePeriod}`,
+  )?.amount;
+  const viewer = account?.address.toLowerCase();
+  const viewerWon = final
+    ? events
+        .filter(
+          event =>
+            event.score &&
+            viewer &&
+            ownerAt(squareAt(contest, event.score))?.toLowerCase() === viewer,
+        )
+        .reduce((sum, event) => sum + (event.amount ?? 0), 0)
+    : 0;
+
   return (
     <div className="min-h-screen bg-background">
-      <main className="container mx-auto px-4 py-8">
-        {/* Header */}
-        <ContestHeader contest={contest} gameStatus={gameScore?.gameStatus} />
+      <main className="container mx-auto px-4 pb-8 sm:pt-6">
+        {gameScore && <Scoreboard details={gameDetails} game={gameScore} />}
+        {gameScore && score && prizePeriod && holding !== null && (
+          <WinningNow
+            game={gameScore}
+            owner={ownerAt(holding)}
+            period={prizePeriod}
+            prize={holdingAmount == null ? null : formatPrize(holdingAmount)}
+            score={score}
+            viewer={account?.address}
+            viewerTotal={viewerWon > 0 ? formatPrize(viewerWon) : null}
+            onOpen={() => openSquare(holding)}
+          />
+        )}
 
-        {/* Stats */}
-        <ContestStats contest={contest} />
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="pt-5">
+          <ContestHeader contest={contest} gameStatus={gameScore?.gameStatus} />
+        </div>
+        {contest.boxesCanBeClaimed && <ContestStats contest={contest} />}
+
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
+          {gameScore && score && live && contest.randomValuesSet && (
+            <div className="min-w-0 self-start lg:col-start-3">
+              <NextScore
+                contest={contest}
+                game={gameScore}
+                ownerAt={ownerAt}
+                score={score}
+                viewer={account?.address}
+                onOpenSquare={openSquare}
+              />
+            </div>
+          )}
+
           {/* Football Grid */}
-          <div className="min-w-0 lg:col-span-2">
+          <div className="min-w-0 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+            {openBoxes.length > 0 && (
+              <QuickPick
+                available={openBoxes.length}
+                count={selectedBoxes.length}
+                disabled={claimStep !== null}
+                onChange={count =>
+                  setSelectedBoxes(prev =>
+                    resizeSelection(prev, openBoxes, count),
+                  )
+                }
+                onShuffle={() =>
+                  setSelectedBoxes(prev =>
+                    resizeSelection([], openBoxes, prev.length),
+                  )
+                }
+              />
+            )}
             <FootballGrid
               key={contest.id}
               boxOwners={boxOwners}
               claimStep={claimStep}
               contest={contest}
               gameScore={gameScore}
+              holding={live ? holding : null}
               listings={listings}
               selectedBoxes={selectedBoxes}
               onBoxClick={handleBoxClick}
@@ -237,26 +338,22 @@ export default function ContestPage() {
             />
           </div>
 
-          {/* Sidebar */}
-          <div className="space-y-6">
-            {/* Game Scores */}
-            {gameScore && (
-              <GameScores
-                boxOwners={boxOwners}
-                contest={contest}
-                gameDetails={gameDetails ?? null}
-                gameScore={gameScore}
-              />
-            )}
-
-            {/* Payouts */}
-            <PayoutsCard
+          <div className="min-w-0 self-start lg:col-start-3">
+            <PrizeTimeline
               contest={contest}
-              gameScore={gameScore}
-              scoreChangeCount={gameScore?.scoringPlays?.length || 0}
+              game={gameScore}
+              ownerAt={ownerAt}
+              viewer={account?.address}
+              onOpenSquare={openSquare}
             />
           </div>
         </div>
+
+        {!contest.boxesCanBeClaimed && (
+          <div className="mt-8">
+            <ContestStats contest={contest} />
+          </div>
+        )}
 
         <div className="mt-8">
           <BoxOwnersSection boxOwners={boxOwners} contest={contest} />

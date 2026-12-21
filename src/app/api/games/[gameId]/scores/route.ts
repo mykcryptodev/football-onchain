@@ -12,7 +12,16 @@ type ESPNCompetitor = {
     name?: string;
     color?: string;
     alternateColor?: string;
+    logos?: { href: string; rel: string[] }[];
   };
+};
+
+const getTeamLogo = (team: ESPNCompetitor | undefined) => {
+  const find = (variant: string) =>
+    team?.team?.logos?.find(
+      ({ rel }) => rel.length === 2 && rel.includes(variant),
+    )?.href;
+  return { light: find("default"), dark: find("dark") };
 };
 
 const isPatriotsTeam = (team: ESPNCompetitor | undefined) => {
@@ -77,11 +86,13 @@ export async function GET(
     }
 
     // Get game completion status
-    const gameCompleted =
-      data.header.competitions[0].status.type.completed || false;
+    const status = data.header.competitions[0].status;
+    const gameStatus = squaresStatus(status);
+    const gameCompleted = status.type.completed || false;
+    // Overtime is still the 4th prize in progress, never a final.
     const qComplete = gameCompleted
       ? 100
-      : data.header.competitions[0].status.period - 1;
+      : Math.min((status.period || 1) - 1, 3);
 
     // Extract quarter scores
     const homeTeamScores = homeTeam.linescores || [];
@@ -125,13 +136,34 @@ export async function GET(
         : parseInt((awayQ1 + awayQ2 + awayQ3).toString().slice(-1));
     const awayFLastDigit = parseInt(awayF.toString().slice(-1));
 
+    // Running score at the end of each finished quarter
+    const started = status.type.state !== "pre";
+    const points = (value: unknown) => parseInt(String(value ?? 0)) || 0;
+    const periodScores = Array.from(
+      { length: Math.min(qComplete, 3) },
+      (_, period) => {
+        const total = (lines: { displayValue?: string }[]) =>
+          lines
+            .slice(0, period + 1)
+            .reduce((sum, line) => sum + points(line.displayValue), 0);
+        return { away: total(awayTeamScores), home: total(homeTeamScores) };
+      },
+    );
+
     // Extract scoring plays
     const scoringPlays = data.scoringPlays || [];
 
     // Format the game score data
     const formattedGameScore = {
       id: parseInt(gameId),
-      gameStatus: squaresStatus(data.header.competitions[0].status),
+      gameStatus,
+      awayScore: started ? points(awayTeam.score) : null,
+      homeScore: started ? points(homeTeam.score) : null,
+      period: started && !gameCompleted ? (status.period ?? null) : null,
+      clock: started && !gameCompleted ? (status.displayClock ?? null) : null,
+      periodScores,
+      awayTeamLogo: getTeamLogo(awayTeam),
+      homeTeamLogo: getTeamLogo(homeTeam),
       homeQ1LastDigit,
       homeQ2LastDigit,
       homeQ3LastDigit,
