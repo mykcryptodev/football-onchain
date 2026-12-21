@@ -69,6 +69,16 @@ export interface ScoringPlay {
 
 export interface GameScore {
   gameStatus?: string;
+  /** Live score; absent before kickoff. */
+  awayScore?: number | null;
+  homeScore?: number | null;
+  /** Period being played (5+ is overtime). Only set while the game is live. */
+  period?: number | null;
+  clock?: string | null;
+  /** Running score at the end of each finished quarter. */
+  periodScores?: { away: number; home: number }[];
+  awayTeamLogo?: { light?: string; dark?: string };
+  homeTeamLogo?: { light?: string; dark?: string };
   id: number;
   homeQ1LastDigit: number;
   homeQ2LastDigit: number;
