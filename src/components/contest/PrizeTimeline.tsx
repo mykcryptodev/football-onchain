@@ -201,7 +201,8 @@ export function PrizeTimeline({
             : `${getStrategyDisplayName(strategy)}. Prize amounts aren’t available for this contest.`}
       </p>
 
-      <ol className="relative mt-2 before:absolute before:bottom-4 before:left-[57px] before:top-4 before:w-px before:bg-border">
+      {/* The line runs through the dot centers: w-10 + gap-3 + half of size-3 */}
+      <ol className="relative mt-2 before:absolute before:bottom-4 before:left-[3.625rem] before:top-4 before:w-px before:-translate-x-1/2 before:bg-border">
         {visible.map(event => {
           const position = event.score && squareAt(contest, event.score);
           return (
