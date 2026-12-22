@@ -134,7 +134,7 @@ function Row({
               ? "bg-primary"
               : event.state === "now"
                 ? "bg-foreground"
-                : "bg-muted-foreground/45"
+                : "bg-[color-mix(in_oklab,var(--muted-foreground)_45%,var(--background))]"
           }`}
         />
         <span className="min-w-0 flex-1">
